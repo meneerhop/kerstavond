@@ -1,0 +1,661 @@
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useParams } from 'react-router-dom'
+import { AnimatePresence, motion } from 'framer-motion'
+import { QRCodeSVG } from 'qrcode.react'
+import { useGame, useTick } from '../lib/useGame'
+import { BONDS, asset, byBondOrder, isOnline, ranked } from '../lib/bonds'
+import { giftStats } from '../lib/gifts'
+import { sfx, setSoundEnabled, unlockAudio } from '../lib/sound'
+import { Countdown, RankingBoard, Snow, Stage, Toasts } from '../components/common'
+import { roundMeta, CARD_INFO } from '../content/rounds'
+import type { GameState, LiveItem, Player } from '../lib/types'
+import { settingsOf } from '../lib/types'
+
+const fade = { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: .6 } }
+
+export default function TvPage() {
+  const { code } = useParams()
+  const g = useGame(code)
+  const now = useTick(200)
+  const [started, setStarted] = useState(false)
+  const st = g.game?.state as GameState | undefined
+  const settings = settingsOf(g.game)
+  useEffect(() => setSoundEnabled(settings.sound), [settings.sound])
+
+  // ---------- geluid bij overgangen ----------
+  const prev = useRef<{ screen?: string; seq?: number; revealed?: boolean; leader?: string; answered?: number; buzz?: string; claimed?: number }>({})
+  const leader = g.players.length ? ranked(g.players)[0] : undefined
+  useEffect(() => {
+    if (!st || !started) return
+    const p = prev.current
+    const it = st.item
+    if (st.screen !== p.screen) {
+      if (st.screen === 'round_intro') sfx(st.round === 8 ? 'finale' : 'roundIntro')
+      else if (st.screen === 'ranking' || st.screen === 'round_results') sfx('hit')
+      else if (st.screen === 'gifts') sfx('gift')
+      else if (st.screen === 'end') sfx('finale')
+    }
+    if (it && it.seq !== p.seq && st.screen === 'item') sfx('whoosh')
+    if (it && it.revealed && !p.revealed && it.seq === p.seq) {
+      sfx('reveal')
+      const anyOk = Object.values(it.results || {}).some(r => r.ok)
+      setTimeout(() => sfx(anyOk ? 'correct' : 'wrong'), 650)
+    }
+    if (leader && p.leader && leader.id !== p.leader && leader.score > 0) setTimeout(() => sfx('leader'), 900)
+    const answered = it ? g.players.filter(x => x.answered_seq === it.seq).length : 0
+    if (p.answered != null && answered > p.answered && it?.seq === p.seq) sfx('lock')
+    const firstBuzz = it ? g.players.filter(x => x.buzz_seq === it.seq).sort((a, b) => +new Date(a.buzz_at!) - +new Date(b.buzz_at!))[0]?.id : undefined
+    if (firstBuzz && firstBuzz !== p.buzz) sfx('buzz')
+    const claimed = g.players.filter(x => x.claimed).length
+    if (p.claimed != null && claimed > p.claimed) sfx('join')
+    prev.current = { screen: st.screen, seq: it?.seq, revealed: !!it?.revealed, leader: leader?.id, answered, buzz: firstBuzz, claimed }
+  })
+
+  // ---------- events → toasts en cadeaumomenten ----------
+  const seenEvent = useRef<number | null>(null)
+  const [toasts, setToasts] = useState<{ id: number; node: ReactNode }[]>([])
+  const pById = useCallback((id?: string) => g.players.find(p => p.id === id), [g.players])
+  useEffect(() => {
+    if (!g.events.length) return
+    const last = g.events[g.events.length - 1].id
+    if (seenEvent.current == null) { seenEvent.current = last; return }
+    const fresh = g.events.filter(e => e.id > (seenEvent.current as number))
+    seenEvent.current = last
+    for (const e of fresh) {
+      const p = pById(e.data?.player || e.data?.earner)
+      const t = pById(e.data?.target || e.data?.recipient)
+      let node: ReactNode = null
+      if (e.type === 'card_played') {
+        const c = CARD_INFO[e.data.type]
+        node = <><img src={p && BONDS[p.bond].logo} />{p?.name.toUpperCase()} SPEELT {c?.icon} {c?.name}{t ? <> OP {t.name.toUpperCase()}</> : null}</>
+        started && sfx('card')
+      } else if (e.type === 'card_granted') {
+        const c = CARD_INFO[e.data.type]
+        node = <><img src={p && BONDS[p.bond].logo} />{p?.name.toUpperCase()} VERDIENT DE KAART {c?.icon} {c?.name}</>
+        started && sfx('card')
+      } else if (e.type === 'rights') {
+        node = <><img src={p && BONDS[p.bond].logo} />{p?.name.toUpperCase()} VERDIENT {e.data.count} 🎁 CADEAURECHT{e.data.count > 1 ? 'EN' : ''}</>
+        started && sfx('gift')
+      } else if (e.type === 'gift_used') {
+        node = <>🎁 {t?.name.toUpperCase()} HEEFT ZIJN CADEAU UITGEPAKT</>
+      } else if (e.type === 'gift_chosen') {
+        started && sfx('gift')
+      } else if (e.type === 'message') {
+        node = <>{e.data.text}</>
+      }
+      if (node) {
+        const id = e.id
+        setToasts(x => [...x.slice(-2), { id, node }])
+        setTimeout(() => setToasts(x => x.filter(t => t.id !== id)), 6000)
+      }
+    }
+  }, [g.events, pById, started])
+
+  // Actueel cadeaumoment: gekozen, nog niet uitgepakt
+  const moment = useMemo(() => g.rights.filter(r => r.status === 'chosen').sort((a, b) => +new Date(b.chosen_at || 0) - +new Date(a.chosen_at || 0))[0], [g.rights])
+
+  if (!started) return (
+    <div className="tv-start">
+      <img src={asset('logo-bondgenoten.jpg')} style={{ width: 520 }} />
+      <div className="muted">Spelcode {code}</div>
+      <button onClick={() => { unlockAudio(); setStarted(true); document.documentElement.requestFullscreen?.().catch(() => {}) }}>
+        ▶ Start tv-scherm (volledig scherm + geluid)
+      </button>
+    </div>
+  )
+  if (!g.game || !st) return <Stage dark><div className="layer center title-s">{g.error || 'Laden…'}</div></Stage>
+
+  const it = st.item
+  const showMoment = moment && st.screen !== 'item' && st.screen !== 'intro'
+  return (
+    <Stage dark={st.screen === 'intro'}>
+      {st.screen !== 'intro' && <Snow />}
+      <AnimatePresence mode="wait">
+        <motion.div key={st.screen + (st.screen === 'item' ? '-' + it?.seq : st.screen === 'round_intro' ? '-' + st.round : st.screen === 'intro' ? '-' + st.intro : '')} className="layer" {...fade}>
+          {st.screen === 'lobby' && <Lobby code={g.game.code} players={g.players} now={now} />}
+          {st.screen === 'intro' && <Intro nonce={st.intro || 0} players={g.players} />}
+          {st.screen === 'ranking' && <RankingBoard players={g.players} />}
+          {st.screen === 'round_intro' && <RoundIntro round={st.round || 1} />}
+          {st.screen === 'item' && it && <ItemScreen it={it} players={g.players} now={now} st={st} />}
+          {st.screen === 'round_results' && <RoundResults st={st} players={g.players} />}
+          {st.screen === 'gifts' && <Gifts g={g} />}
+          {st.screen === 'end' && <End players={g.players} step={st.endStep || 0} gifts={giftStats(g.players, g.targets, g.rights)} />}
+        </motion.div>
+      </AnimatePresence>
+      <AnimatePresence>{showMoment && <GiftMoment key={moment.id} earner={pById(moment.earner_id)} recipient={pById(moment.recipient_id || undefined)} />}</AnimatePresence>
+      <Toasts items={st.screen === 'item' && moment ? [...toasts, { id: -1, node: <>🎁 {pById(moment.earner_id)?.name.toUpperCase()} PAKT EEN CADEAU VOOR {pById(moment.recipient_id || undefined)?.name.toUpperCase()}</> }] : toasts} />
+      {st.paused && <div className="paused"><div className="title-xl goldtext">PAUZE</div><div className="title-s">We zijn zo terug</div></div>}
+      {!g.online && <div style={{ position: 'absolute', top: 16, right: 20, zIndex: 50, fontSize: 22, background: '#5a1a12', padding: '8px 14px', borderRadius: 8 }}>Verbinding herstellen…</div>}
+    </Stage>
+  )
+}
+
+// =====================================================================
+function Lobby({ code, players, now }: { code: string; players: Player[]; now: number }) {
+  const url = `${location.origin}${location.pathname}#/play/${code}`
+  return (
+    <>
+      <img src={asset('logo-bondgenoten.jpg')} style={{ position: 'absolute', left: 70, top: 60, width: 780, borderRadius: 18, boxShadow: '0 20px 60px rgba(0,0,0,.6)' }} />
+      <div style={{ position: 'absolute', left: 70, top: 520, width: 780 }}>
+        <div className="title-l goldtext">KERSTEDITIE 2026</div>
+        <div className="title-s" style={{ marginTop: 10, color: '#f3ead0', textShadow: '0 2px 8px #000' }}>THE CHRISTMAS GAMES</div>
+      </div>
+      <div className="gframe" style={{ position: 'absolute', right: 70, top: 70, width: 900, padding: 30, display: 'flex', gap: 30, alignItems: 'center' }}>
+        <div style={{ background: '#fff', padding: 16, borderRadius: 12 }}><QRCodeSVG value={url} size={300} /></div>
+        <div>
+          <div className="title-s" style={{ color: '#cfc3a0' }}>SCAN & SPEEL MEE</div>
+          <div style={{ fontSize: 26, marginTop: 14, color: '#cfc3a0' }}>SPELCODE</div>
+          <div className="goldtext" style={{ fontSize: 76, letterSpacing: '.1em' }}>{code}</div>
+        </div>
+      </div>
+      <div style={{ position: 'absolute', left: 70, right: 90, bottom: 70, display: 'flex', gap: 26, justifyContent: 'flex-end' }}>
+        {byBondOrder(players).map(p => {
+          const on = isOnline(p, now)
+          const b = BONDS[p.bond]
+          return (
+            <motion.div key={p.id} className="gframe" animate={{ scale: on ? 1 : .96, opacity: on ? 1 : .6 }} style={{ width: 270, padding: 0 }}>
+              <div style={{ height: 200, position: 'relative', overflow: 'hidden', background: '#202020' }}>
+                <img src={b.portrait} style={{ position: 'absolute', left: '50%', top: '5%', width: '92%', transform: 'translateX(-50%)', filter: on ? 'none' : 'grayscale(1) brightness(.5)' }} />
+              </div>
+              <div className="gbar" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 8 }}>
+                <img src={b.logo} style={{ width: 44, height: 44, borderRadius: 6 }} />
+                <div style={{ fontSize: 24 }}>{p.name.toUpperCase()}<div style={{ fontSize: 16, color: on ? '#8fffaa' : '#999' }}>{on ? '● VERBONDEN' : p.claimed ? '○ OPNIEUW VERBINDEN…' : '○ WACHT OP TELEFOON'}</div></div>
+              </div>
+            </motion.div>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
+// =====================================================================
+function Intro({ nonce, players }: { nonce: number; players: Player[] }) {
+  type Ph = 'video' | 'title' | 'bond' | 'ranking'
+  const [ph, setPh] = useState<Ph>('video')
+  const [bi, setBi] = useState(0)
+  const vid = useRef<HTMLVideoElement>(null)
+  const order = byBondOrder(players)
+  useEffect(() => { setPh('video'); setBi(0) }, [nonce])
+  useEffect(() => {
+    if (ph === 'video') {
+      const v = vid.current
+      if (v) { v.currentTime = 0; v.play().catch(() => setPh('title')) }
+    }
+    if (ph === 'title') { sfx('hit'); const t = setTimeout(() => setPh('bond'), 5500); return () => clearTimeout(t) }
+    if (ph === 'bond') {
+      sfx('whoosh'); setTimeout(() => sfx('hit'), 350)
+      const t = setTimeout(() => { if (bi < order.length - 1) setBi(bi + 1); else setPh('ranking') }, 3600)
+      return () => clearTimeout(t)
+    }
+    if (ph === 'ranking') sfx('leader')
+  }, [ph, bi, order.length])
+
+  return (
+    <AnimatePresence mode="wait">
+      {ph === 'video' && (
+        <motion.div key="v" className="layer" {...fade} style={{ background: '#000' }}>
+          <video ref={vid} src={asset('leader.mp4')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline onEnded={() => setPh('title')} />
+        </motion.div>
+      )}
+      {ph === 'title' && (
+        <motion.div key="t" className="layer center" {...fade} style={{ background: 'radial-gradient(circle at center, #2a2210 0%, #000 70%)' }}>
+          <motion.img src={asset('logo-bondgenoten.jpg')} initial={{ scale: 1.6, opacity: 0, filter: 'blur(20px)' }} animate={{ scale: 1, opacity: 1, filter: 'blur(0px)' }} transition={{ duration: 1.4, ease: 'easeOut' }}
+            style={{ width: 1100, mixBlendMode: 'screen' }} />
+          <motion.div className="title-l goldtext" initial={{ y: 40, opacity: 0, letterSpacing: '0.6em' }} animate={{ y: 0, opacity: 1, letterSpacing: '0.12em' }} transition={{ delay: 1.2, duration: 1.2 }}>KERSTEDITIE 2026</motion.div>
+          <motion.div className="title-s" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 2.3 }} style={{ marginTop: 18, color: '#d9cba0', letterSpacing: '.4em' }}>THE CHRISTMAS GAMES</motion.div>
+        </motion.div>
+      )}
+      {ph === 'bond' && order[bi] && (() => {
+        const p = order[bi]; const b = BONDS[p.bond]
+        return (
+          <motion.div key={'b' + bi} className="layer" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            style={{ background: `radial-gradient(circle at 35% 50%, ${b.color}66 0%, #000 65%)` }}>
+            <div className="bond-intro">
+              <motion.img className="logo" src={b.logo} initial={{ scale: .2, rotate: -25, opacity: 0 }} animate={{ scale: 1, rotate: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 90, damping: 12 }} />
+              <div>
+                <motion.div className="title-xl goldtext" initial={{ x: 120, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: .35, duration: .7 }}>{b.bond}</motion.div>
+                <motion.div className="title-l" initial={{ x: 120, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: .7, duration: .7 }} style={{ color: '#fff', marginTop: 12 }}>{p.name}</motion.div>
+              </div>
+              <motion.div className="who" initial={{ y: 200, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: .9, duration: .9 }}>
+                <img src={b.portrait} />
+              </motion.div>
+            </div>
+          </motion.div>
+        )
+      })()}
+      {ph === 'ranking' && (
+        <motion.div key="r" className="layer" {...fade} style={{ background: 'var(--brick) center/cover' }}>
+          <Snow />
+          <RankingBoard players={players} />
+        </motion.div>
+      )}
+    </AnimatePresence>
+  )
+}
+
+// =====================================================================
+function RoundIntro({ round }: { round: number }) {
+  const m = roundMeta(round)
+  const fin = round === 8
+  return (
+    <div className="layer center" style={{ background: fin ? 'radial-gradient(circle, rgba(80,50,0,.55), rgba(0,0,0,.85))' : 'rgba(0,0,0,.35)' }}>
+      <motion.div initial={{ scale: .6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', stiffness: 80, damping: 12, delay: .3 }}
+        className="gplate" style={{ padding: '30px 90px', textAlign: 'center' }}>
+        <div className="title-s" style={{ color: '#cfc3a0', letterSpacing: '.3em' }}>{fin ? 'DE LAATSTE RONDE' : `RONDE ${round}`}</div>
+        <div className="title-xl goldtext" style={{ marginTop: 6 }}>{m?.name}</div>
+      </motion.div>
+      <motion.div initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 1.2 }} className="title-m" style={{ marginTop: 40, textShadow: '0 4px 14px #000' }}>{m?.tagline}</motion.div>
+      <div style={{ marginTop: 40, display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'center' }}>
+        {m?.explain.map((e, i) => (
+          <motion.div key={i} initial={{ opacity: 0, x: -40 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 1.8 + i * .5 }}
+            style={{ fontSize: 38, background: 'rgba(0,0,0,.7)', padding: '10px 30px', borderRadius: 12, border: '2px solid #6b5b33' }}>{e}</motion.div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// =====================================================================
+function Head({ it }: { it: LiveItem }) {
+  const m = roundMeta(it.round)
+  return (
+    <div className="q-head">
+      <div className="gplate"><span className="goldtext">{m?.name}</span></div>
+      {it.kind !== 'mission' && it.kind !== 'board' && <div className="gplate">VRAAG {it.num} / {it.count}</div>}
+      {it.category && it.kind !== 'mission' && <div className="gplate" style={{ color: '#cfc3a0' }}>{it.category}</div>}
+    </div>
+  )
+}
+
+function Answered({ it, players }: { it: LiveItem; players: Player[] }) {
+  const since = it.phase_at ? new Date(it.phase_at).getTime() : 0
+  return (
+    <div className="answered">
+      <span className="lbl">{it.phase === 'wager' ? 'Inzet bepaald' : 'Geantwoord'}</span>
+      {byBondOrder(players).map(p => {
+        const on = p.answered_seq === it.seq && (!p.answered_at || new Date(p.answered_at).getTime() >= since - 1500)
+        return <img key={p.id} src={BONDS[p.bond].logo} className={on ? 'on' : ''} />
+      })}
+    </div>
+  )
+}
+
+function ResultsStrip({ it, players }: { it: LiveItem; players: Player[] }) {
+  if (!it.revealed || !it.results) return null
+  return (
+    <div className="results-strip">
+      {byBondOrder(players).map((p, i) => {
+        const r = it.results![p.id]
+        return (
+          <motion.div key={p.id} className="gplate rchip" initial={{ y: 60, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: .8 + i * .25 }}>
+            <img src={BONDS[p.bond].logo} />
+            <div style={{ flex: 1 }}>
+              <div>{p.name.toUpperCase()}</div>
+              <div className="txt">{r?.text || (it.kind === 'wager' && r?.wager ? '' : '—')}{r?.wager ? ` inzet ${r.wager}` : ''}</div>
+            </div>
+            <div className={r?.ok ? 'r-ok' : 'r-bad'}>{r?.ok ? '✓' : '✗'}</div>
+            <div style={{ fontSize: 34, minWidth: 54, textAlign: 'right', color: (r?.pts || 0) < 0 ? '#ff8a7a' : '#f1e1a8' }}>{r?.pts ? (r.pts > 0 ? '+' : '') + r.pts : '0'}</div>
+          </motion.div>
+        )
+      })}
+    </div>
+  )
+}
+
+function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[]; now: number; st: GameState }) {
+  const audio = useRef<HTMLAudioElement>(null)
+  useEffect(() => {
+    if (it.kind === 'music' && it.audio && it.play && audio.current) {
+      audio.current.currentTime = 0
+      audio.current.play().catch(() => {})
+    }
+  }, [it.play, it.audio, it.kind])
+  useEffect(() => { if (it.revealed && audio.current) audio.current.pause() }, [it.revealed])
+  const onTick = useCallback((s: number) => { if (s <= 5 && s > 0) sfx(s <= 3 ? 'tickHigh' : 'tick') }, [])
+  const timer = !st.paused && <Countdown endsAt={it.ends_at} duration={it.duration} now={now} onTick={onTick} />
+
+  // ---------- geheugenbord ----------
+  if (it.kind === 'board') {
+    const hidden = it.board_hidden || (it.ends_at ? new Date(it.ends_at).getTime() < now : false)
+    return (
+      <>
+        <Head it={it} />
+        <div className="board">
+          {(it.board || []).map((t, i) => (
+            <motion.div key={i} className={'tile' + (hidden ? ' hidden' : '')} style={{ background: t.color }}
+              initial={{ rotateY: 90 }} animate={{ rotateY: hidden ? 180 : 0 }} transition={{ delay: hidden ? i * .03 : i * .05, duration: .5 }}>
+              <span style={{ transform: hidden ? 'scaleX(-1)' : undefined }}>{hidden ? '?' : t.emoji}</span>
+            </motion.div>
+          ))}
+        </div>
+        {timer}
+        {hidden && <div className="correct-banner gplate" style={{ top: 'auto', bottom: 30, fontSize: 44, padding: '14px 50px' }}>DE VRAGEN KOMEN OP JE TELEFOON</div>}
+      </>
+    )
+  }
+
+  // ---------- geheime opdrachten ----------
+  if (it.kind === 'mission') {
+    return (
+      <>
+        <Head it={it} />
+        {!it.missions_reveal ? (
+          <div className="layer center">
+            <motion.div animate={{ scale: [1, 1.04, 1] }} transition={{ repeat: Infinity, duration: 3 }} className="gplate" style={{ padding: '40px 80px', textAlign: 'center' }}>
+              <div style={{ fontSize: 120 }}>🕵️</div>
+              <div className="title-l goldtext">DE SABOTEURS ZIJN ACTIEF</div>
+              <div className="title-s" style={{ marginTop: 16, color: '#cfc3a0' }}>Iedereen heeft een geheime opdracht. Let goed op…</div>
+            </motion.div>
+            <div className="title-s" style={{ marginTop: 40, textShadow: '0 2px 8px #000' }}>
+              {Object.values(it.results || {}).filter(r => r.ok).length} OPDRACHT(EN) GESLAAGD
+            </div>
+          </div>
+        ) : (
+          <div style={{ position: 'absolute', left: 140, right: 140, top: 200, display: 'flex', flexDirection: 'column', gap: 22 }}>
+            {it.missions_reveal.map((m, i) => {
+              const p = players.find(x => x.id === m.player)!
+              if (!p) return null
+              return (
+                <motion.div key={m.player} className="gplate" initial={{ x: -100, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: i * .8 }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 26, padding: '14px 28px' }}>
+                  <img src={BONDS[p.bond].logo} style={{ width: 100, height: 100, borderRadius: 10 }} />
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: 30, color: '#cfc3a0' }}>{p.name.toUpperCase()}</div>
+                    <div style={{ fontSize: 40 }}>{m.text}</div>
+                  </div>
+                  <div style={{ fontSize: 70, color: m.ok ? '#8fffaa' : '#ff8a7a' }}>{m.ok ? '✓' : '✗'}</div>
+                </motion.div>
+              )
+            })}
+          </div>
+        )}
+      </>
+    )
+  }
+
+  // ---------- buzzer ----------
+  if (it.kind === 'buzzer') {
+    const order = players.filter(p => p.buzz_seq === it.seq && p.buzz_at).sort((a, b) => +new Date(a.buzz_at!) - +new Date(b.buzz_at!))
+    const out = it.out || []
+    const active = order.find(p => !out.includes(p.id))
+    const winner = Object.entries(it.results || {}).find(([, r]) => r.ok)?.[0]
+    const hero = players.find(p => p.id === (winner || active?.id))
+    return (
+      <>
+        <Head it={it} />
+        <div className="q-text gframe" style={{ top: 190 }}>{it.text}</div>
+        <AnimatePresence mode="wait">
+          {hero && (
+            <motion.div key={hero.id + (winner ? 'w' : '')} className="gframe buzz-hero" initial={{ scale: .3, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: .8, opacity: 0 }}
+              style={{ background: `linear-gradient(135deg, ${BONDS[hero.bond].color}cc, #111 70%) padding-box` }}>
+              <img className="p" src={BONDS[hero.bond].portrait} style={{ background: '#222' }} />
+              <div>
+                <div className="title-l">{hero.name}</div>
+                <div className="title-s" style={{ marginTop: 14, color: winner ? '#8fffaa' : '#f1e1a8' }}>{winner ? `GOED! +${it.points}` : 'DRUKTE ALS EERSTE!'}</div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        {!hero && !it.revealed && <motion.div className="correct-banner gplate" animate={{ opacity: [.6, 1, .6] }} transition={{ repeat: Infinity, duration: 1.4 }}>DRUK OP DE KNOP!</motion.div>}
+        {it.revealed && <div className="correct-banner gplate" style={{ top: 'auto', bottom: 50 }}><small>HET JUISTE ANTWOORD</small><span className="goldtext">{it.correct_text}</span></div>}
+        {order.length > 0 && (
+          <div className="buzz-queue">
+            {order.map((p, i) => (
+              <div key={p.id} className={'qi' + (out.includes(p.id) ? ' out' : '')}><b>{i + 1}.</b><img src={BONDS[p.bond].logo} />{p.name.toUpperCase()}</div>
+            ))}
+          </div>
+        )}
+      </>
+    )
+  }
+
+  // ---------- wie ben ik ----------
+  if (it.kind === 'hints') {
+    const shown = it.revealed ? (it.hints?.length || 0) : (it.hints_shown || 1)
+    return (
+      <>
+        <Head it={it} />
+        <div className="hints">
+          {(it.hints || []).slice(0, shown).map((h, i) => (
+            <motion.div key={i} className="gplate hint" initial={{ x: -80, opacity: 0 }} animate={{ x: 0, opacity: 1 }}>
+              <span className="n">HINT {i + 1}</span><span>{h}</span>
+            </motion.div>
+          ))}
+        </div>
+        {it.revealed
+          ? <motion.div className="correct-banner gplate" style={{ top: 'auto', bottom: 190 }} initial={{ scale: .4 }} animate={{ scale: 1 }}><small>IK BEN…</small><span className="goldtext">{it.correct_text}</span></motion.div>
+          : <div style={{ position: 'absolute', right: 80, top: 60, fontSize: 30, color: '#f1e1a8', textShadow: '0 2px 6px #000' }}>NU NOG {(it.hints?.length || 5) - (it.hints_shown || 1) + 1}× PUNTEN</div>}
+        {!it.revealed && <Answered it={it} players={players} />}
+        <ResultsStrip it={it} players={players} />
+      </>
+    )
+  }
+
+  // ---------- inzet ----------
+  if (it.kind === 'wager' && it.phase === 'wager') {
+    return (
+      <>
+        <Head it={it} />
+        <div className="layer center">
+          <div className="gplate" style={{ padding: '30px 80px', textAlign: 'center' }}>
+            <div className="title-xl goldtext">ZET IN!</div>
+            <div className="title-s" style={{ marginTop: 10, color: '#cfc3a0' }}>Hoeveel punten durf jij te riskeren? Categorie: {it.category}</div>
+          </div>
+          <div style={{ display: 'flex', gap: 30, marginTop: 60 }}>
+            {(it.wagers || [1, 2, 3, 5]).map(w => <div key={w} className="gframe" style={{ width: 170, height: 170, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 90 }}><span className="goldtext">{w}</span></div>)}
+          </div>
+        </div>
+        <Answered it={it} players={players} />
+      </>
+    )
+  }
+
+  // ---------- meerkeuze / open / muziek ----------
+  const letters = ['A', 'B', 'C', 'D']
+  const pickers = (i: number) => it.revealed ? players.filter(p => it.results?.[p.id]?.text === it.options?.[i]) : []
+  return (
+    <>
+      <Head it={it} />
+      {it.kind === 'music' && <audio ref={audio} src={it.audio ? (it.audio.startsWith('http') ? it.audio : `${import.meta.env.BASE_URL}${it.audio}`) : undefined} preload="auto" />}
+      <div className="q-text gframe" style={it.options ? undefined : { top: 230, minHeight: 300 }}>
+        {it.kind === 'music' && !it.revealed
+          ? <div className="center" style={{ gap: 20 }}>
+              <Equalizer />
+              <div>{it.text}</div>
+              <div style={{ fontSize: 30, color: '#cfc3a0' }}>VUL DE ARTIEST ÉN DE TITEL IN</div>
+            </div>
+          : <div className="center" style={{ gap: 16 }}>
+              {it.image && <img src={it.image.startsWith('http') ? it.image : `${import.meta.env.BASE_URL}${it.image}`} style={{ maxHeight: 200, maxWidth: 700, borderRadius: 10 }} />}
+              <div>{it.text}</div>
+            </div>}
+      </div>
+      {it.wagers_shown && (
+        <div style={{ position: 'absolute', left: 140, right: 140, top: 470, display: 'flex', gap: 20, justifyContent: 'center' }}>
+          {byBondOrder(players).map(p => <div key={p.id} className="pill" style={{ fontSize: 26, padding: '8px 18px', background: 'rgba(0,0,0,.75)', border: '2px solid #6b5b33' }}>
+            <img src={BONDS[p.bond].logo} style={{ width: 36, height: 36 }} /> {p.name.toUpperCase()}: {it.wagers_shown?.[p.id] ?? 0}
+          </div>)}
+        </div>
+      )}
+      {it.options && (
+        <div className="opts" style={it.wagers_shown ? { top: 560 } : undefined}>
+          {it.options.map((o, i) => (
+            <motion.div key={i} className={'gframe opt' + (it.revealed ? (i === it.correct_index ? ' right' : ' wrong') : '')}
+              initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: .3 + i * .15 }}>
+              <span className="letter">{letters[i]}</span><span>{o}</span>
+              <span className="pickers">{pickers(i).map(p => <img key={p.id} src={BONDS[p.bond].logo} />)}</span>
+            </motion.div>
+          ))}
+        </div>
+      )}
+      {!it.options && it.revealed && (
+        <motion.div className="correct-banner gplate" initial={{ scale: .4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring' }}>
+          <small>HET JUISTE ANTWOORD</small><span className="goldtext">{it.correct_text}</span>
+        </motion.div>
+      )}
+      {!it.revealed && timer}
+      {!it.revealed && <Answered it={it} players={players} />}
+      {it.revealed && !it.options && <ResultsStrip it={it} players={players} />}
+      {it.revealed && it.options && <ResultsMini it={it} players={players} />}
+    </>
+  )
+}
+
+function ResultsMini({ it, players }: { it: LiveItem; players: Player[] }) {
+  return (
+    <div style={{ position: 'absolute', left: 140, right: 140, bottom: 40, display: 'flex', gap: 18, justifyContent: 'center' }}>
+      {byBondOrder(players).map((p, i) => {
+        const r = it.results?.[p.id]
+        return (
+          <motion.div key={p.id} className="gplate" initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 1 + i * .2 }}
+            style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '6px 20px', fontSize: 30 }}>
+            <img src={BONDS[p.bond].logo} style={{ width: 52, height: 52, borderRadius: 6 }} />
+            {p.name.toUpperCase()}
+            <span style={{ color: r?.ok ? '#8fffaa' : '#ff8a7a', fontSize: 38 }}>{r?.ok ? '✓' : '✗'}</span>
+            <span style={{ color: (r?.pts || 0) < 0 ? '#ff8a7a' : '#f1e1a8' }}>{r?.pts ? (r.pts > 0 ? '+' : '') + r.pts : 0}</span>
+          </motion.div>
+        )
+      })}
+    </div>
+  )
+}
+
+function Equalizer() {
+  return (
+    <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', height: 90 }}>
+      {Array.from({ length: 12 }).map((_, i) => (
+        <motion.div key={i} style={{ width: 18, background: 'linear-gradient(180deg,#f6e7b4,#a98c4a)', borderRadius: 4 }}
+          animate={{ height: [20, 90, 35, 70, 20] }} transition={{ repeat: Infinity, duration: 1 + (i % 4) * .25, delay: i * .07 }} />
+      ))}
+    </div>
+  )
+}
+
+// =====================================================================
+function RoundResults({ st, players }: { st: GameState; players: Player[] }) {
+  const m = roundMeta(st.roundResults?.round)
+  return (
+    <>
+      <div className="gplate" style={{ position: 'absolute', left: '50%', top: 60, transform: 'translateX(-50%)', padding: '18px 60px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+        <div style={{ fontSize: 28, color: '#cfc3a0' }}>TUSSENSTAND NA</div>
+        <div className="title-m goldtext">{m?.name}</div>
+      </div>
+      <RankingBoard players={players} deltas={st.roundResults?.deltas} title={false} />
+    </>
+  )
+}
+
+// =====================================================================
+function Gifts({ g }: { g: ReturnType<typeof useGame> }) {
+  const s = giftStats(g.players, g.targets, g.rights)
+  return (
+    <>
+      <div className="gplate" style={{ position: 'absolute', left: '50%', top: 60, transform: 'translateX(-50%)', padding: '18px 60px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+        <div className="title-m goldtext">🎁 CADEAUTJES 🎁</div>
+        <div style={{ fontSize: 28, color: '#cfc3a0', marginTop: 6 }}>{s.unwrapped} VAN DE {s.total} UITGEPAKT · {s.open} RECHT{s.open === 1 ? '' : 'EN'} OPEN</div>
+      </div>
+      <div className="gift-grid">
+        {byBondOrder(g.players).map((p, i) => {
+          const x = s.stats.find(y => y.player.id === p.id)!
+          const b = BONDS[p.bond]
+          return (
+            <motion.div key={p.id} className="gframe gcol" initial={{ y: 60, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: i * .15 }}>
+              <div className="top"><img src={b.portrait} /></div>
+              <div className="gbar" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 8, fontSize: 32 }}>
+                <img src={b.logo} style={{ width: 50, height: 50, borderRadius: 6 }} />{p.name.toUpperCase()}
+              </div>
+              <div className="meta">
+                <div style={{ fontSize: 24, color: '#cfc3a0' }}>UITGEPAKT</div>
+                <div style={{ fontSize: 46 }}><span className="goldtext">{x.received}</span> / {x.total}</div>
+                <div className="bar"><div style={{ width: `${x.total ? (x.received / x.total) * 100 : 0}%` }} /></div>
+                <div style={{ fontSize: 24, color: '#cfc3a0', marginTop: 8 }}>MAG NOG PAKKEN VOOR EEN ANDER</div>
+                <div className="giftlist">{x.openRights ? Array.from({ length: x.openRights }).map((_, k) => <motion.span key={k} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: .5 + k * .1 }}>🎁</motion.span>) : <span style={{ fontSize: 26, color: '#777' }}>—</span>}</div>
+                {x.remaining <= 0 && x.total > 0 && <div style={{ fontSize: 24, color: '#8fffaa' }}>✓ ALLES ONTVANGEN</div>}
+              </div>
+            </motion.div>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
+function GiftMoment({ earner, recipient }: { earner?: Player; recipient?: Player }) {
+  if (!earner || !recipient) return null
+  const e = BONDS[earner.bond], r = BONDS[recipient.bond]
+  return (
+    <motion.div className="moment" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <motion.div className="title-l goldtext" initial={{ scale: .3 }} animate={{ scale: 1 }} transition={{ type: 'spring' }}>🎁 CADEAUMOMENT 🎁</motion.div>
+      <div className="row">
+        <motion.div className="gframe pp" initial={{ x: -300, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: .3 }}><img src={e.portrait} /></motion.div>
+        <motion.div className="title-l" initial={{ scale: 0 }} animate={{ scale: [0, 1.4, 1] }} transition={{ delay: .9 }}>➜</motion.div>
+        <motion.div className="gframe pp" initial={{ x: 300, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: .6 }}><img src={r.portrait} /></motion.div>
+      </div>
+      <motion.div className="title-m" initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 1.3 }} style={{ textAlign: 'center' }}>
+        {earner.name} pakt een cadeau voor <span className="goldtext">{recipient.name}</span>
+      </motion.div>
+      <motion.div className="title-s" initial={{ opacity: 0 }} animate={{ opacity: [0, 1, .5, 1] }} transition={{ delay: 2.2, duration: 2, repeat: Infinity }} style={{ color: '#cfc3a0' }}>
+        ONDER DE KERSTBOOM…
+      </motion.div>
+    </motion.div>
+  )
+}
+
+// =====================================================================
+function End({ players, step, gifts }: { players: Player[]; step: number; gifts: ReturnType<typeof giftStats> }) {
+  const order = ranked(players)
+  const winner = order[0]
+  useEffect(() => { if (step >= 2) { sfx('winner') } else if (step === 1) sfx('roundIntro') }, [step])
+  return (
+    <div className="layer">
+      {step === 0 && (
+        <div className="layer center">
+          <div className="gplate" style={{ padding: '30px 90px', textAlign: 'center' }}>
+            <div className="title-s" style={{ color: '#cfc3a0', letterSpacing: '.3em' }}>DE BONDGENOTEN – KERSTEDITIE 2026</div>
+            <div className="title-xl goldtext">DE EINDSTAND</div>
+          </div>
+        </div>
+      )}
+      {step === 1 && <RankingBoard players={players} />}
+      {step >= 2 && winner && (
+        <div className="layer center" style={{ background: `radial-gradient(circle, ${BONDS[winner.bond].color}55, rgba(0,0,0,.85) 70%)` }}>
+          <Confetti />
+          <motion.div initial={{ y: -60, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="title-s" style={{ letterSpacing: '.3em', color: '#f1e1a8' }}>DE WINNAAR VAN DE KERSTEDITIE 2026</motion.div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 60, marginTop: 30 }}>
+            <motion.div className="gframe" initial={{ scale: 0, rotate: -8 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: 'spring', delay: .4 }}
+              style={{ width: 460, height: 560, overflow: 'hidden', position: 'relative', padding: 0 }}>
+              <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg,#3a3a3a,#141414)' }} />
+              <img src={BONDS[winner.bond].portrait} style={{ position: 'absolute', left: '50%', top: '4%', width: '94%', transform: 'translateX(-50%)' }} />
+              <div style={{ position: 'absolute', top: 10, left: 0, right: 0, textAlign: 'center', fontSize: 80 }}>👑</div>
+            </motion.div>
+            <div>
+              <motion.div className="title-xl goldtext" initial={{ x: 100, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: 1 }} style={{ fontSize: 150 }}>{winner.name}</motion.div>
+              <motion.div className="title-m" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1.6 }} style={{ display: 'flex', alignItems: 'center', gap: 20, marginTop: 10 }}>
+                <img src={BONDS[winner.bond].logo} style={{ width: 90, height: 90, borderRadius: 10 }} />{BONDS[winner.bond].bond} · {winner.score} PUNTEN
+              </motion.div>
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 2.2 }} style={{ marginTop: 40, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {order.slice(1).map((p, i) => <div key={p.id} style={{ fontSize: 34, color: '#e8dfc2' }}>{i + 2}. {p.name.toUpperCase()} – {p.score}</div>)}
+              </motion.div>
+            </div>
+          </div>
+          {!gifts.done && gifts.total > 0 && <div className="gplate" style={{ position: 'absolute', bottom: 40, padding: '10px 30px', fontSize: 28 }}>🎁 Nog {gifts.remaining} cadeautje(s) onder de boom</div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Confetti() {
+  const pieces = useMemo(() => Array.from({ length: 140 }, (_, i) => ({
+    x: Math.random() * 1920, d: 3 + Math.random() * 4, delay: Math.random() * 3, r: Math.random() * 360,
+    c: ['#f6e7b4', '#c9a64e', '#e0401c', '#22b14c', '#0e6fc9', '#ffffff'][i % 6], w: 10 + Math.random() * 14,
+  })), [])
+  return (
+    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }}>
+      {pieces.map((p, i) => (
+        <motion.div key={i} style={{ position: 'absolute', left: p.x, top: -40, width: p.w, height: p.w * .45, background: p.c, borderRadius: 2 }}
+          animate={{ y: 1200, rotate: p.r + 720 }} transition={{ duration: p.d, delay: p.delay, repeat: Infinity, ease: 'linear' }} />
+      ))}
+    </div>
+  )
+}

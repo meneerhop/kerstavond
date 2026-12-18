@@ -1,0 +1,4 @@
+Zet hier je muziekfragmenten voor ronde 3 (Raad de hit).
+Bestandsnamen: 01.mp3 t/m 10.mp3 (zie de vragenbank voor welk nummer bij welk bestand hoort).
+Tip: knip fragmenten van ±15 seconden, bijvoorbeeld met Audacity.
+Je kunt in de Vragenbank ook een ander pad of een https-link invullen.

@@ -1,0 +1,377 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { BONDS, BOND_ORDER, asset, positionOf } from '../lib/bonds'
+import { errText, rpc } from '../lib/supabase'
+import { serverNow, useGame, useTick } from '../lib/useGame'
+import { giftStats } from '../lib/gifts'
+import { CARD_INFO, roundMeta } from '../content/rounds'
+import type { BondId, GameState, LiveItem, Player } from '../lib/types'
+
+interface Seat { token: string; player_id: string; bond: BondId }
+const seatKey = (code: string) => 'bg_p_' + code.toUpperCase()
+const loadSeat = (code: string): Seat | null => { try { return JSON.parse(localStorage.getItem(seatKey(code)) || 'null') } catch { return null } }
+const saveSeat = (code: string, s: Seat | null) => { try { s ? localStorage.setItem(seatKey(code), JSON.stringify(s)) : localStorage.removeItem(seatKey(code)) } catch { /* */ } }
+
+export default function PlayPage() {
+  const { code: pcode } = useParams()
+  const nav = useNavigate()
+  const [codeIn, setCodeIn] = useState('')
+  if (!pcode) return (
+    <div className="phone"><div className="phone-inner" style={{ justifyContent: 'center' }}>
+      <img src={asset('logo-bondgenoten.jpg')} style={{ width: '100%', borderRadius: 12 }} />
+      <input className="ph-input" placeholder="SPELCODE" value={codeIn} maxLength={6} onChange={e => setCodeIn(e.target.value.toUpperCase())} style={{ textAlign: 'center', letterSpacing: '.3em', fontSize: 28 }} />
+      <button className="ph-btn ph-gold" disabled={codeIn.length < 6} onClick={() => nav('/play/' + codeIn)}>Meedoen</button>
+    </div></div>
+  )
+  return <Joined code={pcode.toUpperCase()} />
+}
+
+function Joined({ code }: { code: string }) {
+  const g = useGame(code)
+  const [seat, setSeat] = useState<Seat | null>(() => loadSeat(code))
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const tried = useRef(false)
+
+  // automatisch opnieuw verbinden met een bewaard toestel-token
+  useEffect(() => {
+    if (!seat || tried.current) return
+    tried.current = true
+    rpc('bg_join', { p_code: code, p_bond: seat.bond, p_token: seat.token }).catch(e => {
+      const m = String(e?.message || '')
+      if (m.includes('BOND_TAKEN') || m.includes('NO_GAME') || m.includes('BAD_TOKEN')) { saveSeat(code, null); setSeat(null); setErr(errText(e)) }
+    })
+  }, [seat, code])
+
+  async function claim(bond: BondId) {
+    setBusy(true); setErr(null)
+    try {
+      const r = await rpc<any>('bg_join', { p_code: code, p_bond: bond, p_token: null })
+      const s = { token: r.token, player_id: r.player_id, bond }
+      saveSeat(code, s); tried.current = true; setSeat(s)
+    } catch (e) { setErr(errText(e)) } finally { setBusy(false) }
+  }
+
+  if (g.error && !g.game) return <div className="phone"><div className="phone-inner" style={{ justifyContent: 'center' }}><div className="err">{g.error}</div></div></div>
+  if (!g.game) return <div className="phone"><div className="phone-inner" style={{ justifyContent: 'center', alignItems: 'center' }}>Laden…</div></div>
+
+  const me = seat ? g.players.find(p => p.id === seat.player_id) : undefined
+  if (!seat || !me) {
+    return (
+      <div className="phone"><div className="phone-inner">
+        <img src={asset('logo-bondgenoten.jpg')} style={{ width: '100%', borderRadius: 12 }} />
+        <div style={{ textAlign: 'center' }} className="upper">Kies jouw bondje</div>
+        {err && <div className="err">{err}</div>}
+        {BOND_ORDER.map(b => {
+          const p = g.players.find(x => x.bond === b)
+          const meta = BONDS[b]
+          return (
+            <button key={b} className="ph-btn" disabled={busy || p?.claimed} onClick={() => claim(b)}
+              style={{ background: `linear-gradient(90deg, ${meta.color}, #111 80%)`, border: '2px solid #6b5b33' }}>
+              <img src={meta.logo} style={{ width: 52, height: 52, borderRadius: 8 }} />
+              <div><div style={{ fontSize: 22 }}>{(p?.name || meta.person).toUpperCase()}</div><div className="small" style={{ opacity: .85 }}>{meta.bond}{p?.claimed ? ' · al bezet' : ''}</div></div>
+            </button>
+          )
+        })}
+        <div className="muted small" style={{ textAlign: 'center' }}>Spelcode {code}</div>
+      </div></div>
+    )
+  }
+  return <Controller g={g} seat={seat} me={me} onLost={() => { saveSeat(code, null); setSeat(null) }} />
+}
+
+// =====================================================================
+function Controller({ g, seat, me, onLost }: { g: ReturnType<typeof useGame>; seat: Seat; me: Player; onLost: () => void }) {
+  const st = g.game!.state as GameState
+  const it = st.item
+  const now = useTick(500)
+  const [tab, setTab] = useState<'spel' | 'cadeaus' | 'kaarten'>('spel')
+  const [mine, setMine] = useState<{ mission?: any; answers: Record<string, any>; seq?: number }>({ answers: {} })
+  const [local, setLocal] = useState<Record<string, any>>({})
+  const [err, setErr] = useState<string | null>(null)
+  const b = BONDS[me.bond]
+
+  // hartslag + persoonlijke gegevens
+  const refreshMe = useCallback(async () => {
+    try { setMine(await rpc('bg_me', { p_token: seat.token })) }
+    catch (e: any) { if (String(e?.message).includes('BAD_TOKEN')) onLost() }
+  }, [seat.token, onLost])
+  useEffect(() => {
+    const ping = () => rpc('bg_ping', { p_token: seat.token }).catch(e => { if (String(e?.message).includes('BAD_TOKEN')) onLost() })
+    ping(); refreshMe()
+    const i = setInterval(() => { ping(); refreshMe() }, 8000)
+    const v = () => { if (document.visibilityState === 'visible') { ping(); refreshMe() } }
+    document.addEventListener('visibilitychange', v)
+    return () => { clearInterval(i); document.removeEventListener('visibilitychange', v) }
+  }, [seat.token, refreshMe, onLost])
+  useEffect(() => { refreshMe(); setErr(null) }, [it?.seq, it?.phase, it?.revealed, refreshMe])
+  useEffect(() => { if (it?.seq) navigator.vibrate?.(80) }, [it?.seq])
+
+  const answersNow = { ...(mine.seq === it?.seq ? mine.answers : {}), ...(local[String(it?.seq)] || {}) }
+  async function submit(slot: string, payload: any) {
+    if (!it) return
+    setErr(null)
+    setLocal(l => ({ ...l, [String(it.seq)]: { ...(l[String(it.seq)] || {}), [slot]: payload } }))
+    navigator.vibrate?.(40)
+    try { await rpc('bg_submit', { p_token: seat.token, p_seq: it.seq, p_slot: slot, p_payload: payload }) }
+    catch (e: any) {
+      const m = String(e?.message || '')
+      if (!m.includes('ALREADY')) setLocal(l => { const x = { ...(l[String(it.seq)] || {}) }; delete x[slot]; return { ...l, [String(it.seq)]: x } })
+      setErr(errText(e))
+    }
+    refreshMe()
+  }
+
+  const gs = giftStats(g.players, g.targets, g.rights)
+  const myRights = g.rights.filter(r => r.earner_id === me.id && (r.status === 'open' || r.status === 'chosen'))
+  const openRights = myRights.filter(r => r.status === 'open')
+  const myCards = g.cards.filter(c => c.player_id === me.id && c.status === 'available')
+
+  return (
+    <div className="phone">
+      <div className="phone-inner">
+        <div className="ph-head" style={{ borderColor: b.color === '#f2f2f2' ? '#ddd' : b.color }}>
+          <img src={b.logo} />
+          <div><div className="nm">{me.name}</div><div className="bd">{b.bond}</div></div>
+          <div className="sc"><b>{me.score}</b><span>punten · #{positionOf(g.players, me)}</span></div>
+        </div>
+        <div className="ph-tabs">
+          <button className={tab === 'spel' ? 'on' : ''} onClick={() => setTab('spel')}>Spel</button>
+          <button className={tab === 'cadeaus' ? 'on' : ''} onClick={() => setTab('cadeaus')}>Cadeaus{openRights.length > 0 && <span className="dot">{openRights.length}</span>}</button>
+          <button className={tab === 'kaarten' ? 'on' : ''} onClick={() => setTab('kaarten')}>Kaarten{myCards.length > 0 && <span className="dot">{myCards.length}</span>}</button>
+        </div>
+        {err && <div className="err">{err}</div>}
+        {!g.online && <div className="err">Verbinding weggevallen – we proberen het opnieuw…</div>}
+        {st.paused && <div className="ph-big"><div style={{ fontSize: 60 }}>⏸</div><div className="upper" style={{ fontSize: 26 }}>Pauze</div><div className="muted">Even wachten op de quizmaster.</div></div>}
+
+        {!st.paused && tab === 'spel' && (
+          <>
+            {openRights.length > 0 && <button className="ph-btn ph-gold" onClick={() => setTab('cadeaus')}>🎁 Je mag een cadeau pakken! Tik hier</button>}
+            <GameView st={st} it={it} me={me} players={g.players} answers={answersNow} mission={mine.mission} submit={submit} now={now} />
+          </>
+        )}
+        {!st.paused && tab === 'cadeaus' && <GiftsView g={g} me={me} seat={seat} gs={gs} />}
+        {!st.paused && tab === 'kaarten' && <CardsView g={g} me={me} seat={seat} />}
+      </div>
+    </div>
+  )
+}
+
+function Big({ icon, title, sub }: { icon: string; title: string; sub?: string }) {
+  return <div className="ph-big"><div style={{ fontSize: 64 }}>{icon}</div><div className="upper" style={{ fontSize: 24 }}>{title}</div>{sub && <div className="muted">{sub}</div>}</div>
+}
+
+function GameView({ st, it, me, players, answers, mission, submit, now }: {
+  st: GameState; it?: LiveItem | null; me: Player; players: Player[]; answers: Record<string, any>; mission: any
+  submit: (slot: string, p: any) => void; now: number
+}) {
+  const [text, setText] = useState('')
+  const [artist, setArtist] = useState('')
+  const [title, setTitle] = useState('')
+  const [showMission, setShowMission] = useState(false)
+  useEffect(() => { setText(''); setArtist(''); setTitle(''); setShowMission(false) }, [it?.seq])
+  const b = BONDS[me.bond]
+  const colors = ['#c0392b', '#1f6fd1', '#d4a017', '#2a9d48']
+  const letters = ['A', 'B', 'C', 'D']
+  const left = it?.ends_at ? Math.max(0, Math.ceil((new Date(it.ends_at).getTime() - now) / 1000)) : null
+
+  if (st.screen !== 'item' || !it) {
+    const m = roundMeta(st.round)
+    if (st.screen === 'lobby') return <Big icon="📺" title="Je bent verbonden!" sub="Kijk naar de tv. Het spel begint zo." />
+    if (st.screen === 'intro') return <Big icon="🎬" title="De show begint" sub="Kijk naar de tv!" />
+    if (st.screen === 'round_intro') return <Big icon="🎯" title={`Ronde ${st.round}: ${m?.name}`} sub={m?.explain.join(' ')} />
+    if (st.screen === 'end') return <Big icon="🏆" title="Eindstand" sub={`Jij eindigt op plek ${positionOf(players, me)} met ${me.score} punten.`} />
+    if (st.screen === 'gifts') return <Big icon="🎁" title="Cadeaumoment" sub="Heb je een cadeaurecht? Kies bij Cadeaus voor wie je een cadeau pakt." />
+    return <Big icon="📺" title="Kijk naar de tv" sub={`Je staat op plek ${positionOf(players, me)} met ${me.score} punten.`} />
+  }
+
+  const res = it.results?.[me.id]
+  if (it.revealed && it.kind !== 'mission') {
+    return (
+      <div className="ph-big">
+        <div style={{ fontSize: 80 }}>{res?.ok ? '✅' : '❌'}</div>
+        <div className="upper" style={{ fontSize: 26 }}>{res?.ok ? 'Goed!' : 'Helaas'}</div>
+        {res?.pts ? <div style={{ fontSize: 38, color: res.pts > 0 ? '#8fffaa' : '#ff8a7a' }}>{res.pts > 0 ? '+' : ''}{res.pts}</div> : null}
+        {it.correct_text && <div className="ph-card" style={{ width: '100%' }}><div className="muted small upper">Juiste antwoord</div><div style={{ fontSize: 20 }}>{it.correct_text}</div></div>}
+      </div>
+    )
+  }
+
+  const timerLine = left != null && <div className="muted" style={{ textAlign: 'right' }}>⏱ {left} sec</div>
+  const done = (slot = 'answer') => answers[slot] != null
+  const closed = it.phase === 'closed'
+
+  switch (it.kind) {
+    case 'board':
+      return <Big icon="👀" title="Kijk goed naar de tv!" sub={left ? `Onthoud alles… nog ${left} seconden.` : 'De vragen komen zo op je telefoon.'} />
+    case 'mission': {
+      const m = mission && mission.seq === it.seq ? mission : null
+      if (!m) return <Big icon="🕵️" title="Even wachten" sub="Je geheime opdracht wordt klaargezet…" />
+      const judged = it.results?.[me.id]
+      return (
+        <div className="ph-big" style={{ justifyContent: 'flex-start' }}>
+          <div className="ph-card" style={{ width: '100%', borderColor: b.color }}>
+            <div className="muted small upper">Jouw geheime opdracht (laat niemand meekijken!)</div>
+            <div style={{ fontSize: 22, marginTop: 10, minHeight: 80, filter: showMission ? 'none' : 'blur(9px)' }} onClick={() => setShowMission(s => !s)}>{m.text}</div>
+            <button className="ph-btn ph-ghost" style={{ marginTop: 10 }} onClick={() => setShowMission(s => !s)}>{showMission ? '🙈 Verbergen' : '👁 Tik om te bekijken'}</button>
+            <div className="muted small" style={{ marginTop: 8 }}>Waard: {m.points} punten</div>
+          </div>
+          {judged ? <div className={judged.ok ? 'okmsg' : 'err'} style={{ width: '100%' }}>{judged.ok ? `Goedgekeurd! +${judged.pts}` : 'Afgekeurd door de quizmaster'}</div>
+            : done('claim') ? <div className="okmsg" style={{ width: '100%' }}>Gemeld! De quizmaster beoordeelt je opdracht.</div>
+            : <button className="ph-btn ph-gold" disabled={closed} onClick={() => confirm('Is je opdracht echt gelukt?') && submit('claim', { at: serverNow() })}>✅ Opdracht geslaagd!</button>}
+        </div>
+      )
+    }
+    case 'buzzer': {
+      const out = it.out?.includes(me.id)
+      const order = players.filter(p => p.buzz_seq === it.seq && p.buzz_at).sort((a, z) => +new Date(a.buzz_at!) - +new Date(z.buzz_at!))
+      const pos = order.findIndex(p => p.id === me.id)
+      return (
+        <div className="ph-big">
+          <div className="ph-q" style={{ textAlign: 'center' }}>{it.text}</div>
+          {out ? <Big icon="❌" title="Fout – je bent uitgeschakeld" />
+            : done('buzz') || pos >= 0 ? <Big icon={pos === 0 ? '🥇' : '🔔'} title={pos === 0 ? 'Jij was de snelste!' : `Je drukte als ${pos + 1}e`} sub={pos === 0 ? 'Zeg je antwoord hardop!' : 'Wacht af…'} />
+            : <button className="buzzer" disabled={closed} style={{ background: `radial-gradient(circle at 35% 30%, ${b.color2}, ${b.color} 60%, #000 140%)`, color: b.text }} onClick={() => submit('buzz', {})}>DRUK!</button>}
+        </div>
+      )
+    }
+  }
+
+  // inzetfase
+  if (it.kind === 'wager' && it.phase === 'wager') {
+    const opts = [...(it.wagers || [1, 2, 3, 5]), ...(me.mods.allin ? [10] : [])]
+    if (done('wager')) return <Big icon="🔒" title={`Inzet: ${answers.wager.amount} punten`} sub="Wacht tot iedereen heeft ingezet." />
+    return (
+      <div className="ph-big">
+        <div className="upper" style={{ fontSize: 22 }}>Hoeveel zet je in?</div>
+        <div className="muted">Categorie: {it.category}</div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, width: '100%' }}>
+          {opts.map(w => <button key={w} className="ph-btn ph-gold" style={{ fontSize: 34, minHeight: 90 }} onClick={() => submit('wager', { amount: w })}>{w}</button>)}
+        </div>
+      </div>
+    )
+  }
+
+  if (closed && !done()) return <Big icon="⏱" title="De tijd is om" sub="Wacht op de onthulling…" />
+
+  if (it.options) {
+    const chosen = answers.answer?.choice
+    return (
+      <>
+        {timerLine}
+        <div className="ph-card ph-q">{it.text}{it.wagers_shown?.[me.id] != null && <div className="muted small">Jouw inzet: {it.wagers_shown[me.id]}</div>}</div>
+        {it.options.map((o, i) => (
+          <button key={i} className={'ph-btn' + (chosen === i ? ' sel' : '')} disabled={chosen != null || closed}
+            style={{ background: colors[i], opacity: chosen != null && chosen !== i ? .35 : 1 }} onClick={() => submit('answer', { choice: i })}>
+            <span className="l">{letters[i]}</span>{o}
+          </button>
+        ))}
+        {chosen != null && <div className="okmsg">Antwoord ingestuurd ✓</div>}
+      </>
+    )
+  }
+
+  if (it.kind === 'music') {
+    if (done()) return <Big icon="🎵" title="Ingestuurd" sub={`${answers.answer.artist || '–'} · ${answers.answer.title || '–'}`} />
+    return (
+      <>
+        {timerLine}
+        <div className="ph-card ph-q">🎵 {it.text}</div>
+        <input className="ph-input" placeholder="Artiest" value={artist} onChange={e => setArtist(e.target.value)} />
+        <input className="ph-input" placeholder="Titel van het nummer" value={title} onChange={e => setTitle(e.target.value)} />
+        <button className="ph-btn ph-gold" disabled={!artist.trim() && !title.trim()} onClick={() => submit('answer', { artist: artist.trim(), title: title.trim() })}>Insturen</button>
+      </>
+    )
+  }
+
+  // open vraag / wie ben ik
+  if (done()) return <Big icon="📨" title="Ingestuurd" sub={answers.answer.text} />
+  return (
+    <>
+      {timerLine}
+      <div className="ph-card ph-q">{it.text}</div>
+      {it.kind === 'hints' && (it.hints || []).slice(0, it.hints_shown || 1).map((h, i) => <div key={i} className="ph-card small">Hint {i + 1}: {h}</div>)}
+      <input className="ph-input" placeholder="Jouw antwoord" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && text.trim() && submit('answer', { text: text.trim() })} />
+      <button className="ph-btn ph-gold" disabled={!text.trim()} onClick={() => submit('answer', { text: text.trim() })}>Insturen{it.kind === 'hints' ? ' (één poging!)' : ''}</button>
+    </>
+  )
+}
+
+function GiftsView({ g, me, seat, gs }: { g: ReturnType<typeof useGame>; me: Player; seat: Seat; gs: ReturnType<typeof giftStats> }) {
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const open = g.rights.filter(r => r.earner_id === me.id && r.status === 'open')
+  const chosen = g.rights.filter(r => r.earner_id === me.id && r.status === 'chosen')
+  const others = gs.stats.filter(s => s.player.id !== me.id)
+  const mine = gs.stats.find(s => s.player.id === me.id)
+  async function choose(rid: string, pid: string) {
+    setBusy(true); setErr(null)
+    try { await rpc('bg_choose_gift', { p_token: seat.token, p_right: rid, p_recipient: pid }); navigator.vibrate?.([60, 40, 60]) }
+    catch (e) { setErr(errText(e)) } finally { setBusy(false) }
+  }
+  return (
+    <>
+      {err && <div className="err">{err}</div>}
+      {chosen.map(r => {
+        const p = g.players.find(x => x.id === r.recipient_id)
+        return <div key={r.id} className="okmsg" style={{ fontSize: 18 }}>🎁 Pak nu een cadeau voor <b>{p?.name}</b> onder de kerstboom! De quizmaster bevestigt het uitpakken.</div>
+      })}
+      {open.length > 0 ? (
+        <div className="ph-card" style={{ display: 'grid', gap: 10 }}>
+          <div className="upper">Je hebt {open.length} cadeaurecht{open.length > 1 ? 'en' : ''}</div>
+          <div className="muted small">Voor wie pak je een cadeau? (Nooit voor jezelf!)</div>
+          {others.map(s => {
+            const full = s.remaining <= 0
+            const bb = BONDS[s.player.bond]
+            return (
+              <button key={s.player.id} className="ph-btn" disabled={busy || full} onClick={() => choose(open[0].id, s.player.id)}
+                style={{ background: `linear-gradient(90deg, ${bb.color}, #111 85%)`, border: '2px solid #6b5b33' }}>
+                <img src={bb.logo} style={{ width: 44, height: 44, borderRadius: 8 }} />
+                <div><div>{s.player.name.toUpperCase()}</div><div className="small" style={{ opacity: .85 }}>{full ? 'Heeft al alles' : `nog ${s.remaining} tegoed`}</div></div>
+              </button>
+            )
+          })}
+        </div>
+      ) : chosen.length === 0 && <div className="ph-card muted">Je hebt op dit moment geen cadeaurechten. Win spellen om cadeautjes te mogen pakken!</div>}
+      <div className="ph-card">
+        <div className="muted small upper">Jouw cadeautjes</div>
+        <div style={{ fontSize: 22, marginTop: 6 }}>{mine?.received ?? 0} van de {mine?.total ?? 0} uitgepakt</div>
+      </div>
+    </>
+  )
+}
+
+function CardsView({ g, me, seat }: { g: ReturnType<typeof useGame>; me: Player; seat: Seat }) {
+  const [err, setErr] = useState<string | null>(null)
+  const [pick, setPick] = useState<string | null>(null)
+  const cards = g.cards.filter(c => c.player_id === me.id)
+  async function play(id: string, target?: string) {
+    setErr(null)
+    try { await rpc('bg_play_card', { p_token: seat.token, p_card: id, p_target: target ?? null }); setPick(null) }
+    catch (e) { setErr(errText(e)) }
+  }
+  if (!cards.length) return <div className="ph-card muted">Je hebt nog geen speciale kaarten. De quizmaster deelt ze uit tijdens het spel.</div>
+  return (
+    <>
+      {err && <div className="err">{err}</div>}
+      {cards.map(c => {
+        const info = CARD_INFO[c.type]
+        const used = c.status === 'used'
+        return (
+          <div key={c.id} className="ph-card" style={{ opacity: used ? .45 : 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><span style={{ fontSize: 30 }}>{info.icon}</span><b className="upper">{info.name}</b>{used && <span className="muted small">gebruikt</span>}</div>
+            <div className="muted" style={{ margin: '6px 0 10px' }}>{info.text}</div>
+            {!used && (pick === c.id ? (
+              <div style={{ display: 'grid', gap: 8 }}>
+                {g.players.filter(p => p.id !== me.id).map(p => (
+                  <button key={p.id} className="ph-btn ph-ghost" onClick={() => play(c.id, p.id)}><img src={BONDS[p.bond].logo} style={{ width: 34, height: 34, borderRadius: 6 }} />{p.name}</button>
+                ))}
+                <button className="ph-btn ph-ghost" onClick={() => setPick(null)}>Annuleren</button>
+              </div>
+            ) : <button className="ph-btn ph-gold" onClick={() => info.target ? setPick(c.id) : confirm(`${info.name} nu spelen?`) && play(c.id)}>Speel kaart</button>)}
+          </div>
+        )
+      })}
+    </>
+  )
+}
