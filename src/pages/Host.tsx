@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useGame, useTick } from '../lib/useGame'
 import { errText, rpc } from '../lib/supabase'
@@ -243,6 +243,18 @@ function LiveControl(P: PP & { items: Question[] }) {
     if (it.kind === 'mission') host.missions().then(m => { if (!stop) setMissions(m) }).catch(() => {})
     return () => { stop = true }
   }, [sig, it?.seq, it?.phase, isCur]) // eslint-disable-line
+
+  // Automatisch onthullen zodra de timer voorbij is (volgende vraag blijft handmatig)
+  const autoDone = useRef<number | null>(null)
+  useEffect(() => {
+    if (!settings.autoReveal || !it || !isCur || it.revealed || busy || st.paused || st.screen !== 'item') return
+    if (!['mc', 'open', 'music', 'wager'].includes(it.kind)) return
+    if (it.kind === 'wager' && it.phase === 'wager') return
+    if (!it.ends_at || P.now < new Date(it.ends_at).getTime() + 1500) return
+    if (autoDone.current === it.seq) return
+    autoDone.current = it.seq
+    act(() => host.reveal(ovr))
+  }, [P.now]) // eslint-disable-line
 
   const auto: Record<string, ItemResult> = useMemo(() => it ? host.grade(rows) : {}, [rows, it?.seq, it?.wagers_shown]) // eslint-disable-line
   const hide = (s: ReactNode) => spoil ? s : <span className="spoiler" onClick={() => setSpoil(true)}>{s}</span>
@@ -613,6 +625,7 @@ function SettingsTab(P: PP & { tvUrl: string; playUrl: string }) {
         </label>
         <h3 style={{ marginTop: 10 }}>Weergave</h3>
         <label className="row"><input type="checkbox" checked={s.sound} onChange={e => setS({ ...s, sound: e.target.checked })} /> Geluidseffecten op tv</label>
+        <label className="row"><input type="checkbox" checked={s.autoReveal} onChange={e => setS({ ...s, autoReveal: e.target.checked })} /> Antwoord automatisch onthullen als de timer afloopt</label>
         <label className="row"><input type="checkbox" checked={s.showSpoilers} onChange={e => setS({ ...s, showSpoilers: e.target.checked })} /> Antwoorden standaard zichtbaar in het dashboard</label>
         <div className="row"><button className="btn gold" disabled={busy} onClick={() => save(s, title)}>Opslaan</button></div>
       </div>
