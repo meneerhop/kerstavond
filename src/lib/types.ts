@@ -128,6 +128,7 @@ export interface Settings {
   giftDefaults: number[]          // rechten voor 1e, 2e, 3e, 4e plaats per ronde
   hintPoints: boolean             // ronde 6: meer punten bij minder hints
   showSpoilers: boolean
+  autoReveal: boolean             // na afloop timer automatisch onthullen
 }
 
 export interface Game {
@@ -148,6 +149,7 @@ export const DEFAULT_SETTINGS: Settings = {
   giftDefaults: [2, 1, 1, 0],
   hintPoints: true,
   showSpoilers: false,
+  autoReveal: true,
 }
 
 export function settingsOf(g?: Game | null): Settings {
