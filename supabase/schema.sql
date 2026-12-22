@@ -173,7 +173,7 @@ grant select on bg_games, bg_players, bg_score_log, bg_gift_targets, bg_gift_rig
 --  HULPFUNCTIES
 -- ---------------------------------------------------------------------
 create or replace function _bg_host(p_game uuid, p_secret text) returns void
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 begin
   if not exists (select 1 from bg_game_secrets where game_id = p_game and host_secret = p_secret) then
     raise exception 'NOT_HOST';
@@ -181,7 +181,7 @@ begin
 end $$;
 
 create or replace function _bg_player(p_token text) returns bg_players
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare r bg_players;
 begin
   select p.* into r from bg_players p join bg_player_secrets s on s.player_id = p.id
@@ -191,7 +191,7 @@ begin
 end $$;
 
 create or replace function _bg_event(p_game uuid, p_type text, p_data jsonb) returns void
-language sql security definer set search_path = public as $$
+language sql security definer set search_path = public, extensions as $$
   insert into bg_events (game_id, type, data) values (p_game, p_type, coalesce(p_data,'{}'::jsonb));
 $$;
 
@@ -200,7 +200,7 @@ $$;
 --  2) totaal open rechten <= totaal vrije cadeaus
 --  3) per verdiener: open rechten <= vrije cadeaus van de ANDEREN (niet voor jezelf!)
 create or replace function _bg_gift_ok(p_game uuid) returns boolean
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   v_neg int; v_open int; v_free int; v_bad int;
 begin
@@ -244,7 +244,7 @@ create or replace function bg_now() returns timestamptz
 language sql stable as $$ select now() $$;
 
 create or replace function bg_create_game(p_title text default null, p_settings jsonb default '{}'::jsonb)
-returns jsonb language plpgsql security definer set search_path = public as $$
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare v_id uuid; v_code text; v_secret text; b record;
 begin
   loop
@@ -266,7 +266,7 @@ begin
 end $$;
 
 create or replace function bg_host_login(p_code text, p_secret text) returns uuid
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare v uuid;
 begin
   select g.id into v from bg_games g join bg_game_secrets s on s.game_id = g.id
@@ -279,7 +279,7 @@ end $$;
 --  QUIZMASTER
 -- ---------------------------------------------------------------------
 create or replace function bg_host_set_state(p_game uuid, p_secret text, p_state jsonb, p_status text default null, p_settings jsonb default null, p_title text default null)
-returns void language plpgsql security definer set search_path = public as $$
+returns void language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform _bg_host(p_game, p_secret);
   update bg_games set state = coalesce(p_state, state),
@@ -291,7 +291,7 @@ end $$;
 
 -- Punten toekennen. p_apply_mods = true past DUBBELSPEL / SABOTAGE / BONDGENOOT toe.
 create or replace function bg_host_score(p_game uuid, p_secret text, p_player uuid, p_delta int, p_reason text, p_round int default null, p_apply_mods boolean default true)
-returns int language plpgsql security definer set search_path = public as $$
+returns int language plpgsql security definer set search_path = public, extensions as $$
 declare pl bg_players; d int := p_delta; m jsonb; ally uuid;
 begin
   perform _bg_host(p_game, p_secret);
@@ -313,7 +313,7 @@ begin
 end $$;
 
 create or replace function bg_host_player(p_game uuid, p_secret text, p_player uuid, p_name text default null, p_tiebreak int default null, p_release boolean default false, p_mods jsonb default null, p_score int default null)
-returns void language plpgsql security definer set search_path = public as $$
+returns void language plpgsql security definer set search_path = public, extensions as $$
 declare old int;
 begin
   perform _bg_host(p_game, p_secret);
@@ -331,14 +331,14 @@ begin
 end $$;
 
 create or replace function bg_host_questions(p_game uuid, p_secret text) returns setof bg_questions
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform _bg_host(p_game, p_secret);
   return query select * from bg_questions where game_id = p_game order by round_no, sort, id;
 end $$;
 
 create or replace function bg_host_upsert_question(p_game uuid, p_secret text, p_q jsonb) returns uuid
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare v uuid := nullif(p_q->>'id','')::uuid;
 begin
   perform _bg_host(p_game, p_secret);
@@ -359,14 +359,14 @@ begin
 end $$;
 
 create or replace function bg_host_delete_question(p_game uuid, p_secret text, p_id uuid) returns void
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform _bg_host(p_game, p_secret);
   delete from bg_questions where id = p_id and game_id = p_game;
 end $$;
 
 create or replace function bg_host_import_questions(p_game uuid, p_secret text, p_items jsonb, p_replace boolean default false)
-returns int language plpgsql security definer set search_path = public as $$
+returns int language plpgsql security definer set search_path = public, extensions as $$
 declare q jsonb; n int := 0;
 begin
   perform _bg_host(p_game, p_secret);
@@ -383,7 +383,7 @@ end $$;
 
 create or replace function bg_host_answers(p_game uuid, p_secret text, p_seq int)
 returns table (player_id uuid, slot text, payload jsonb, ctx jsonb, created_at timestamptz)
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform _bg_host(p_game, p_secret);
   return query select a.player_id, a.slot, a.payload, a.ctx, a.created_at
@@ -392,7 +392,7 @@ end $$;
 
 -- Geheime opdrachten: iedere speler een andere, willekeurig
 create or replace function bg_host_assign_missions(p_game uuid, p_secret text, p_seq int) returns int
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare p record; q record; used uuid[] := '{}'; n int := 0;
 begin
   perform _bg_host(p_game, p_secret);
@@ -410,7 +410,7 @@ end $$;
 
 create or replace function bg_host_missions(p_game uuid, p_secret text)
 returns table (player_id uuid, mission jsonb)
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform _bg_host(p_game, p_secret);
   return query select s.player_id, s.mission from bg_player_secrets s join bg_players p on p.id = s.player_id where p.game_id = p_game;
@@ -418,7 +418,7 @@ end $$;
 
 -- ---------- Cadeautjes (quizmaster) ----------
 create or replace function bg_host_set_gift_total(p_game uuid, p_secret text, p_player uuid, p_total int)
-returns void language plpgsql security definer set search_path = public as $$
+returns void language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform _bg_host(p_game, p_secret);
   update bg_gift_targets set total = p_total where player_id = p_player and game_id = p_game;
@@ -426,7 +426,7 @@ begin
 end $$;
 
 create or replace function bg_host_grant_rights(p_game uuid, p_secret text, p_player uuid, p_count int, p_reason text default null, p_round int default null)
-returns int language plpgsql security definer set search_path = public as $$
+returns int language plpgsql security definer set search_path = public, extensions as $$
 declare i int; n int := 0; v uuid;
 begin
   perform _bg_host(p_game, p_secret);
@@ -444,7 +444,7 @@ end $$;
 
 -- Correcties: status of ontvanger van een recht aanpassen (open/chosen/used/void)
 create or replace function bg_host_right(p_game uuid, p_secret text, p_right uuid, p_status text, p_recipient uuid default null)
-returns void language plpgsql security definer set search_path = public as $$
+returns void language plpgsql security definer set search_path = public, extensions as $$
 declare r bg_gift_rights;
 begin
   perform _bg_host(p_game, p_secret);
@@ -467,7 +467,7 @@ end $$;
 
 -- ---------- Spelkaarten (quizmaster) ----------
 create or replace function bg_host_card(p_game uuid, p_secret text, p_player uuid, p_type text, p_delete uuid default null)
-returns void language plpgsql security definer set search_path = public as $$
+returns void language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform _bg_host(p_game, p_secret);
   if p_delete is not null then
@@ -479,7 +479,7 @@ begin
 end $$;
 
 create or replace function bg_host_event(p_game uuid, p_secret text, p_type text, p_data jsonb)
-returns void language plpgsql security definer set search_path = public as $$
+returns void language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform _bg_host(p_game, p_secret);
   perform _bg_event(p_game, p_type, p_data);
@@ -487,7 +487,7 @@ end $$;
 
 -- Volledige reset van scores/antwoorden/cadeaus (vragenbank blijft staan)
 create or replace function bg_host_reset(p_game uuid, p_secret text, p_keep_gift_totals boolean default true)
-returns void language plpgsql security definer set search_path = public as $$
+returns void language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform _bg_host(p_game, p_secret);
   delete from bg_answers where game_id = p_game;
@@ -505,12 +505,12 @@ end $$;
 --  DEELNEMERS (telefoon)
 -- ---------------------------------------------------------------------
 create or replace function bg_lookup(p_code text) returns jsonb
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = public, extensions as $$
   select jsonb_build_object('id', id, 'code', code, 'title', title) from bg_games where code = upper(trim(p_code));
 $$;
 
 create or replace function bg_join(p_code text, p_bond text, p_token text default null) returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare g bg_games; pl bg_players; s bg_player_secrets; v_token text;
 begin
   select * into g from bg_games where code = upper(trim(p_code));
@@ -534,7 +534,7 @@ begin
 end $$;
 
 create or replace function bg_ping(p_token text) returns timestamptz
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare pl bg_players;
 begin
   pl := _bg_player(p_token);
@@ -544,7 +544,7 @@ end $$;
 
 -- Persoonlijke gegevens: geheime opdracht + eigen antwoorden op de huidige vraag
 create or replace function bg_me(p_token text) returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare pl bg_players; g bg_games; v_seq int; v_m jsonb; v_ans jsonb;
 begin
   pl := _bg_player(p_token);
@@ -556,7 +556,7 @@ begin
 end $$;
 
 create or replace function bg_submit(p_token text, p_seq int, p_slot text, p_payload jsonb) returns void
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare pl bg_players; g bg_games; it jsonb; v_amount int; v_opts jsonb;
 begin
   pl := _bg_player(p_token);
@@ -595,7 +595,7 @@ begin
 end $$;
 
 create or replace function bg_choose_gift(p_token text, p_right uuid, p_recipient uuid) returns void
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare pl bg_players; r bg_gift_rights;
 begin
   pl := _bg_player(p_token);
@@ -610,7 +610,7 @@ begin
 end $$;
 
 create or replace function bg_play_card(p_token text, p_card uuid, p_target uuid default null) returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare pl bg_players; c bg_cards; v uuid;
 begin
   pl := _bg_player(p_token);

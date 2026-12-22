@@ -7,6 +7,7 @@ import { BONDS, asset, byBondOrder, isOnline, ranked } from '../lib/bonds'
 import { giftStats } from '../lib/gifts'
 import { sfx, setSoundEnabled, unlockAudio } from '../lib/sound'
 import { Countdown, RankingBoard, Snow, Stage, Toasts } from '../components/common'
+import { Cheque } from '../components/Cheque'
 import { roundMeta, CARD_INFO } from '../content/rounds'
 import type { GameState, LiveItem, Player } from '../lib/types'
 import { settingsOf } from '../lib/types'
@@ -171,7 +172,7 @@ function Lobby({ code, players, now }: { code: string; players: Player[]; now: n
 
 // =====================================================================
 function Intro({ nonce, players }: { nonce: number; players: Player[] }) {
-  type Ph = 'video' | 'title' | 'bond' | 'ranking'
+  type Ph = 'video' | 'studio' | 'title' | 'bond' | 'ranking'
   const [ph, setPh] = useState<Ph>('video')
   const [bi, setBi] = useState(0)
   const vid = useRef<HTMLVideoElement>(null)
@@ -180,8 +181,9 @@ function Intro({ nonce, players }: { nonce: number; players: Player[] }) {
   useEffect(() => {
     if (ph === 'video') {
       const v = vid.current
-      if (v) { v.currentTime = 0; v.play().catch(() => setPh('title')) }
+      if (v) { v.currentTime = 0; v.play().catch(() => setPh('studio')) }
     }
+    if (ph === 'studio') { sfx('whoosh'); const t = setTimeout(() => setPh('title'), 5000); return () => clearTimeout(t) }
     if (ph === 'title') { sfx('hit'); const t = setTimeout(() => setPh('bond'), 5500); return () => clearTimeout(t) }
     if (ph === 'bond') {
       sfx('whoosh'); setTimeout(() => sfx('hit'), 350)
@@ -195,7 +197,19 @@ function Intro({ nonce, players }: { nonce: number; players: Player[] }) {
     <AnimatePresence mode="wait">
       {ph === 'video' && (
         <motion.div key="v" className="layer" {...fade} style={{ background: '#000' }}>
-          <video ref={vid} src={asset('leader.mp4')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline onEnded={() => setPh('title')} />
+          <video ref={vid} src={asset('leader.mp4')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline onEnded={() => setPh('studio')} />
+        </motion.div>
+      )}
+      {ph === 'studio' && (
+        <motion.div key="s" className="layer" {...fade} style={{ overflow: 'hidden', background: '#000' }}>
+          <motion.img src={asset('studio.jpg')} initial={{ scale: 1.25, x: 80 }} animate={{ scale: 1.05, x: -40 }} transition={{ duration: 5.5, ease: 'easeOut' }}
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', filter: 'brightness(.75) saturate(1.1)' }} />
+          <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at center, rgba(0,0,0,0) 30%, rgba(0,0,0,.75) 100%), linear-gradient(0deg, rgba(0,0,0,.85), rgba(0,0,0,0) 45%)' }} />
+          <motion.div initial={{ opacity: 0, y: 40 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 1, duration: 1 }}
+            style={{ position: 'absolute', left: 0, right: 0, bottom: 110, textAlign: 'center' }}>
+            <div className="title-s" style={{ letterSpacing: '.4em', color: '#e9dcb0' }}>WELKOM IN HET HUIS VAN</div>
+            <div className="title-xl goldtext" style={{ marginTop: 10 }}>DE BONDGENOTEN</div>
+          </motion.div>
         </motion.div>
       )}
       {ph === 'title' && (
@@ -374,38 +388,55 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
     )
   }
 
-  // ---------- buzzer ----------
+  // ---------- buzzer: het uitdagingsduel met desks ----------
   if (it.kind === 'buzzer') {
     const order = players.filter(p => p.buzz_seq === it.seq && p.buzz_at).sort((a, b) => +new Date(a.buzz_at!) - +new Date(b.buzz_at!))
     const out = it.out || []
     const active = order.find(p => !out.includes(p.id))
     const winner = Object.entries(it.results || {}).find(([, r]) => r.ok)?.[0]
-    const hero = players.find(p => p.id === (winner || active?.id))
+    const heroId = winner || active?.id
+    const hero = players.find(p => p.id === heroId)
     return (
       <>
         <Head it={it} />
-        <div className="q-text gframe" style={{ top: 190 }}>{it.text}</div>
-        <AnimatePresence mode="wait">
-          {hero && (
-            <motion.div key={hero.id + (winner ? 'w' : '')} className="gframe buzz-hero" initial={{ scale: .3, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: .8, opacity: 0 }}
-              style={{ background: `linear-gradient(135deg, ${BONDS[hero.bond].color}cc, #111 70%) padding-box` }}>
-              <img className="p" src={BONDS[hero.bond].portrait} style={{ background: '#222' }} />
-              <div>
-                <div className="title-l">{hero.name}</div>
-                <div className="title-s" style={{ marginTop: 14, color: winner ? '#8fffaa' : '#f1e1a8' }}>{winner ? `GOED! +${it.points}` : 'DRUKTE ALS EERSTE!'}</div>
-              </div>
+        <div className="q-text gframe" style={{ top: 150, minHeight: 200, flexDirection: 'column', gap: 14 }}>
+          <div>{it.text}</div>
+          <AnimatePresence mode="wait">
+            <motion.div key={(hero?.id || 'none') + (winner ? 'w' : '') + (it.revealed ? 'r' : '')} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+              style={{ fontSize: 34, color: winner ? '#8fffaa' : '#f1e1a8' }}>
+              {it.revealed
+                ? <>{winner && hero ? `${hero.name.toUpperCase()} HEEFT HET GOED! ` : ''}ANTWOORD: <span style={{ color: '#fff' }}>{it.correct_text}</span></>
+                : hero ? <>{hero.name.toUpperCase()} DRUKTE ALS EERSTE!</>
+                : <motion.span animate={{ opacity: [.5, 1, .5] }} transition={{ repeat: Infinity, duration: 1.4 }}>DRUK OP DE KNOP!</motion.span>}
             </motion.div>
-          )}
-        </AnimatePresence>
-        {!hero && !it.revealed && <motion.div className="correct-banner gplate" animate={{ opacity: [.6, 1, .6] }} transition={{ repeat: Infinity, duration: 1.4 }}>DRUK OP DE KNOP!</motion.div>}
-        {it.revealed && <div className="correct-banner gplate" style={{ top: 'auto', bottom: 50 }}><small>HET JUISTE ANTWOORD</small><span className="goldtext">{it.correct_text}</span></div>}
-        {order.length > 0 && (
-          <div className="buzz-queue">
-            {order.map((p, i) => (
-              <div key={p.id} className={'qi' + (out.includes(p.id) ? ' out' : '')}><b>{i + 1}.</b><img src={BONDS[p.bond].logo} />{p.name.toUpperCase()}</div>
-            ))}
-          </div>
-        )}
+          </AnimatePresence>
+        </div>
+        <div className="studio-floor"><div /></div>
+        <div className="desks">
+          {byBondOrder(players).map(p => {
+            const b = BONDS[p.bond]
+            const pos = order.findIndex(x => x.id === p.id)
+            const isOut = out.includes(p.id)
+            const isHero = p.id === heroId
+            const ok = winner === p.id
+            const strip = ok ? '#5cff8d' : isOut ? '#ff4b3a' : pos >= 0 ? b.color2 : '#f4f4f4'
+            return (
+              <motion.div key={p.id} className={'desk' + (isOut ? ' out' : '') + (isHero ? ' hero' : '')} style={{ '--bond': ok ? '#5cff8d' : b.color2 } as any}>
+                {pos >= 0 && <div className="desk-pos">{pos + 1}</div>}
+                <div className="who"><img src={b.portrait} /></div>
+                <div className="top">
+                  <motion.div className="strip" style={{ background: strip, boxShadow: `0 0 22px ${strip}, 0 0 6px ${strip}` }}
+                    animate={isHero && !it.revealed ? { opacity: [1, .35, 1] } : { opacity: 1 }} transition={{ repeat: isHero && !it.revealed ? Infinity : 0, duration: .5 }} />
+                </div>
+                <div className="pillar">
+                  <div className="display">{p.score}</div>
+                  <img className="cube" src={b.logo} />
+                </div>
+                <div className="base" />
+              </motion.div>
+            )
+          })}
+        </div>
       </>
     )
   }
@@ -551,7 +582,7 @@ function Gifts({ g }: { g: ReturnType<typeof useGame> }) {
   return (
     <>
       <div className="gplate" style={{ position: 'absolute', left: '50%', top: 60, transform: 'translateX(-50%)', padding: '18px 60px', textAlign: 'center', whiteSpace: 'nowrap' }}>
-        <div className="title-m goldtext">🎁 CADEAUTJES 🎁</div>
+        <div className="title-m">🎁 <span className="goldtext">CADEAUTJES</span> 🎁</div>
         <div style={{ fontSize: 28, color: '#cfc3a0', marginTop: 6 }}>{s.unwrapped} VAN DE {s.total} UITGEPAKT · {s.open} RECHT{s.open === 1 ? '' : 'EN'} OPEN</div>
       </div>
       <div className="gift-grid">
@@ -585,7 +616,7 @@ function GiftMoment({ earner, recipient }: { earner?: Player; recipient?: Player
   const e = BONDS[earner.bond], r = BONDS[recipient.bond]
   return (
     <motion.div className="moment" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      <motion.div className="title-l goldtext" initial={{ scale: .3 }} animate={{ scale: 1 }} transition={{ type: 'spring' }}>🎁 CADEAUMOMENT 🎁</motion.div>
+      <motion.div className="title-l" initial={{ scale: .3 }} animate={{ scale: 1 }} transition={{ type: 'spring' }}>🎁 <span className="goldtext">CADEAUMOMENT</span> 🎁</motion.div>
       <div className="row">
         <motion.div className="gframe pp" initial={{ x: -300, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: .3 }}><img src={e.portrait} /></motion.div>
         <motion.div className="title-l" initial={{ scale: 0 }} animate={{ scale: [0, 1.4, 1] }} transition={{ delay: .9 }}>➜</motion.div>
@@ -621,20 +652,23 @@ function End({ players, step, gifts }: { players: Player[]; step: number; gifts:
         <div className="layer center" style={{ background: `radial-gradient(circle, ${BONDS[winner.bond].color}55, rgba(0,0,0,.85) 70%)` }}>
           <Confetti />
           <motion.div initial={{ y: -60, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="title-s" style={{ letterSpacing: '.3em', color: '#f1e1a8' }}>DE WINNAAR VAN DE KERSTEDITIE 2026</motion.div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 60, marginTop: 30 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 60, marginTop: 40 }}>
+            <div style={{ position: 'relative' }}>
+            <motion.div initial={{ y: -120, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ type: 'spring', delay: 1.8 }}
+              style={{ position: 'absolute', top: -84, left: 0, right: 0, textAlign: 'center', fontSize: 90, lineHeight: 1, zIndex: 5 }}>👑</motion.div>
             <motion.div className="gframe" initial={{ scale: 0, rotate: -8 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: 'spring', delay: .4 }}
-              style={{ width: 460, height: 560, overflow: 'hidden', position: 'relative', padding: 0 }}>
+              style={{ width: 400, height: 500, overflow: 'hidden', position: 'relative', padding: 0 }}>
               <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg,#3a3a3a,#141414)' }} />
               <img src={BONDS[winner.bond].portrait} style={{ position: 'absolute', left: '50%', top: '4%', width: '94%', transform: 'translateX(-50%)' }} />
-              <div style={{ position: 'absolute', top: 10, left: 0, right: 0, textAlign: 'center', fontSize: 80 }}>👑</div>
             </motion.div>
-            <div>
-              <motion.div className="title-xl goldtext" initial={{ x: 100, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: 1 }} style={{ fontSize: 150 }}>{winner.name}</motion.div>
-              <motion.div className="title-m" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1.6 }} style={{ display: 'flex', alignItems: 'center', gap: 20, marginTop: 10 }}>
-                <img src={BONDS[winner.bond].logo} style={{ width: 90, height: 90, borderRadius: 10 }} />{BONDS[winner.bond].bond} · {winner.score} PUNTEN
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 22 }}>
+              <motion.div initial={{ x: 200, opacity: 0, rotate: 4 }} animate={{ x: 0, opacity: 1, rotate: -1.5 }} transition={{ delay: 1, type: 'spring', stiffness: 60, damping: 12 }}>
+                <Cheque name={winner.name} />
               </motion.div>
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 2.2 }} style={{ marginTop: 40, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {order.slice(1).map((p, i) => <div key={p.id} style={{ fontSize: 34, color: '#e8dfc2' }}>{i + 2}. {p.name.toUpperCase()} – {p.score}</div>)}
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 2.4 }} style={{ display: 'flex', gap: 30, fontSize: 30, color: '#e8dfc2', textShadow: '0 2px 6px #000' }}>
+                <span><img src={BONDS[winner.bond].logo} style={{ width: 40, height: 40, borderRadius: 6, verticalAlign: 'middle', marginRight: 8 }} />{winner.score} PUNTEN</span>
+                {order.slice(1).map((p, i) => <span key={p.id}>{i + 2}. {p.name.toUpperCase()} – {p.score}</span>)}
               </motion.div>
             </div>
           </div>

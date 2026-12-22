@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { BONDS, BOND_ORDER, asset, positionOf } from '../lib/bonds'
+import { BONDS, BOND_ORDER, asset, positionOf, ranked } from '../lib/bonds'
+import { Cheque } from '../components/Cheque'
 import { errText, rpc } from '../lib/supabase'
 import { serverNow, useGame, useTick } from '../lib/useGame'
 import { giftStats } from '../lib/gifts'
@@ -128,8 +129,9 @@ function Controller({ g, seat, me, onLost }: { g: ReturnType<typeof useGame>; se
   const myCards = g.cards.filter(c => c.player_id === me.id && c.status === 'available')
 
   return (
-    <div className="phone">
-      <div className="phone-inner">
+    <div className="phone desk-phone" style={{ '--bond': b.color2 } as any}>
+      <div className="desk-strip" />
+      <div className="phone-inner tablet">
         <div className="ph-head" style={{ borderColor: b.color === '#f2f2f2' ? '#ddd' : b.color }}>
           <img src={b.logo} />
           <div><div className="nm">{me.name}</div><div className="bd">{b.bond}</div></div>
@@ -180,6 +182,9 @@ function GameView({ st, it, me, players, answers, mission, submit, now }: {
     if (st.screen === 'lobby') return <Big icon="📺" title="Je bent verbonden!" sub="Kijk naar de tv. Het spel begint zo." />
     if (st.screen === 'intro') return <Big icon="🎬" title="De show begint" sub="Kijk naar de tv!" />
     if (st.screen === 'round_intro') return <Big icon="🎯" title={`Ronde ${st.round}: ${m?.name}`} sub={m?.explain.join(' ')} />
+    if (st.screen === 'end' && (st.endStep || 0) >= 2 && ranked(players)[0]?.id === me.id) return (
+      <div className="ph-big"><div className="upper" style={{ fontSize: 24 }}>Gefeliciteerd!</div><Cheque name={me.name} small /></div>
+    )
     if (st.screen === 'end') return <Big icon="🏆" title="Eindstand" sub={`Jij eindigt op plek ${positionOf(players, me)} met ${me.score} punten.`} />
     if (st.screen === 'gifts') return <Big icon="🎁" title="Cadeaumoment" sub="Heb je een cadeaurecht? Kies bij Cadeaus voor wie je een cadeau pakt." />
     return <Big icon="📺" title="Kijk naar de tv" sub={`Je staat op plek ${positionOf(players, me)} met ${me.score} punten.`} />
@@ -231,7 +236,7 @@ function GameView({ st, it, me, players, answers, mission, submit, now }: {
           <div className="ph-q" style={{ textAlign: 'center' }}>{it.text}</div>
           {out ? <Big icon="❌" title="Fout – je bent uitgeschakeld" />
             : done('buzz') || pos >= 0 ? <Big icon={pos === 0 ? '🥇' : '🔔'} title={pos === 0 ? 'Jij was de snelste!' : `Je drukte als ${pos + 1}e`} sub={pos === 0 ? 'Zeg je antwoord hardop!' : 'Wacht af…'} />
-            : <button className="buzzer" disabled={closed} style={{ background: `radial-gradient(circle at 35% 30%, ${b.color2}, ${b.color} 60%, #000 140%)`, color: b.text }} onClick={() => submit('buzz', {})}>DRUK!</button>}
+            : <button className="buzzer dome" disabled={closed} style={{ '--bond': b.color2 } as any} onClick={() => submit('buzz', {})}><span>DRUK!</span></button>}
         </div>
       )
     }

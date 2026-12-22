@@ -89,11 +89,8 @@ export function RankingBoard({ players, deltas, title = true }: { players: Playe
               {d != null && d !== 0 && <div className={'delta pop ' + (d > 0 ? 'pos' : 'neg')}>{d > 0 ? '+' : ''}{d}</div>}
               <div className="photo"><img src={b.portrait} alt="" /></div>
               <div className="name">{p.name}</div>
+              <div className="scorebar"><AnimatedNumber value={p.score} className="pts" /></div>
               <div className="bondrow"><img src={b.logo} alt="" /><span>{b.bond}</span></div>
-              <div className="scorebar">
-                <span className="lbl">PUNTEN</span>
-                <AnimatedNumber value={p.score} className="pts goldtext" />
-              </div>
             </motion.div>
           )
         })}

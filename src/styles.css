@@ -51,6 +51,9 @@ input, select, textarea { font-family: inherit; }
   background: radial-gradient(ellipse at center, rgba(0,0,0,0) 45%, rgba(0,0,0,.55) 100%);
 }
 .stage.dark { background: #000; }
+.stage::before { /* fijne ledwand-pixels, zoals het grote scherm in de studio */
+  content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: .07;
+  background: radial-gradient(circle, #000 0 0.9px, transparent 1.2px) 0 0 / 4px 4px; }
 .layer { position: absolute; inset: 0; z-index: 2; }
 .center { display: flex; align-items: center; justify-content: center; flex-direction: column; }
 
@@ -59,23 +62,26 @@ input, select, textarea { font-family: inherit; }
 .title-m  { font-size: 56px; line-height: 1.05; text-transform: uppercase; }
 .title-s  { font-size: 36px; text-transform: uppercase; }
 .goldtext {
-  background: linear-gradient(180deg, #fff6d6 0%, #e7d08f 45%, #a98c4a 55%, #f1e1a8 100%);
+  /* rustig, mat champagnegoud: één vloeiend verloop zonder harde streep */
+  text-shadow: none !important; /* tekstschaduw valt anders over het goud heen */
+  background: linear-gradient(180deg, #f8efd2 12%, #e6d09a 55%, #cdae6a 92%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
-  filter: drop-shadow(0 4px 10px rgba(0,0,0,.6));
+  filter: drop-shadow(0 1px 1px rgba(0,0,0,.75)) drop-shadow(0 4px 9px rgba(0,0,0,.45));
 }
 
 /* Ranking */
 .rank-plate { position: absolute; left: 553px; top: 59px; width: 795px; height: 167px; }
 .rank-row { position: absolute; left: 40px; right: 40px; top: 270px; display: flex; gap: 22px; justify-content: center; }
 .rcard { width: 440px; height: 600px; display: flex; flex-direction: column; padding: 0; }
-.rcard .photo { flex: 1; position: relative; overflow: hidden; background: linear-gradient(180deg, #2f2f2f, #1a1a1a 70%); }
+.rcard .photo { flex: 1; position: relative; overflow: hidden;
+  background: repeating-linear-gradient(90deg, rgba(0,0,0,.35) 0 4px, transparent 4px 25%), linear-gradient(180deg, #2f2f2f, #1a1a1a 70%); }
 .rcard .photo img { position: absolute; left: 50%; top: 4%; width: 92%; transform: translateX(-50%); }
 .rcard .name { height: 64px; display: flex; align-items: center; justify-content: center; font-size: 44px; border-top: 3px solid #8f7d4e; background: linear-gradient(180deg,#1b1b1b,#101010); }
 .rcard .bondrow { height: 64px; display: flex; align-items: stretch; border-top: 3px solid #8f7d4e; background: linear-gradient(180deg,#1b1b1b,#101010); }
 .rcard .bondrow img { height: 100%; aspect-ratio: 1; border-right: 3px solid #8f7d4e; }
 .rcard .bondrow span { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 42px; }
-.rcard .scorebar { height: 86px; display: flex; align-items: center; justify-content: space-between; padding: 0 22px; border-top: 3px solid #8f7d4e; background: linear-gradient(180deg,#0c0c0c,#000); }
-.rcard .scorebar .pts { font-size: 62px; }
+.rcard .scorebar { height: 80px; display: flex; align-items: center; justify-content: center; padding: 0 22px; border-top: 3px solid #8f7d4e; background: linear-gradient(180deg,#0c0c0c,#000); }
+.rcard .scorebar .pts { font-size: 64px; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.8); }
 .rcard .scorebar .lbl { font-size: 22px; color: #bfb08a; }
 .rbadge {
   position: absolute; left: -26px; top: -26px; z-index: 5; width: 92px; height: 92px; border-radius: 50%;
@@ -262,3 +268,104 @@ input, select, textarea { font-family: inherit; }
 .home { min-height: 100%; background: #000 var(--brick) center / cover; display: flex; align-items: center; justify-content: center; padding: 20px; }
 .home .card { width: min(560px, 100%); background: rgba(10,10,10,.9); padding: 26px; display: flex; flex-direction: column; gap: 14px; }
 .home img.logo { width: 100%; border-radius: 10px; }
+
+/* ------------------------------------------------------------------ */
+/*  UITDAGINGSDUEL – desks zoals in de studio                          */
+/* ------------------------------------------------------------------ */
+.desks { position: absolute; left: 40px; right: 40px; bottom: 14px; display: flex; justify-content: space-around; align-items: flex-end; }
+.desk { width: 410px; position: relative; display: flex; flex-direction: column; align-items: center; transform-origin: bottom center; transition: filter .4s; }
+.desk.out { filter: grayscale(.8) brightness(.55); }
+.desk .who { width: 230px; height: 205px; overflow: hidden; position: relative; margin-bottom: -24px; z-index: 1; border-radius: 14px 14px 0 0;
+  background: radial-gradient(ellipse at 50% 40%, #3a3a3a, #141414 75%); }
+.desk .who img { position: absolute; left: 50%; top: 4%; width: 100%; transform: translateX(-50%); }
+.desk .top { width: 410px; height: 50px; position: relative; z-index: 2; border-radius: 205px / 25px;
+  background: linear-gradient(180deg, #d8ccb6 0%, #b9a98d 55%, #8c7c63 100%); box-shadow: 0 10px 18px rgba(0,0,0,.55); }
+.desk .strip { position: absolute; left: 34px; right: 34px; bottom: 7px; height: 9px; border-radius: 5px; }
+.desk .pillar { width: 200px; padding: 18px 0 14px; display: flex; flex-direction: column; align-items: center; gap: 14px; position: relative;
+  background: linear-gradient(90deg, #0b0b0b 0%, #2b2b2b 45%, #0e0e0e 100%); }
+.desk .pillar::before, .desk .pillar::after { content: ''; position: absolute; top: 14px; bottom: 14px; width: 10px;
+  background: repeating-linear-gradient(180deg, transparent 0 34px, rgba(255,255,255,.95) 34px 38px, transparent 38px 60px);
+  filter: drop-shadow(0 0 6px #fff); }
+.desk .pillar::before { left: -6px; } .desk .pillar::after { right: -6px; }
+.desk .display { width: 160px; height: 104px; border-radius: 12px; border: 5px solid #a9a9a9; display: flex; align-items: center; justify-content: center;
+  font-size: 72px; color: #dceff8; text-shadow: 0 0 12px rgba(160,220,255,.6);
+  background: repeating-linear-gradient(0deg, #1a2226 0 3px, #12181b 3px 6px); box-shadow: inset 0 0 18px #000; }
+.desk .cube { width: 96px; height: 96px; border-radius: 6px; border: 3px solid #8a8a8a; }
+.desk .base { width: 300px; height: 34px; border-radius: 150px / 17px; background: radial-gradient(ellipse, #222, #050505);
+  box-shadow: 0 0 0 3px rgba(255,255,255,.85), 0 0 22px rgba(255,255,255,.55); }
+.desk-pos { position: absolute; top: -18px; right: 70px; z-index: 5; width: 64px; height: 64px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  font-size: 38px; color: #1b1405; background: radial-gradient(circle at 35% 30%, #fff7d1, #d9bf73 45%, #8b6f2c 100%); border: 3px solid #5b4718; }
+
+/* ------------------------------------------------------------------ */
+/*  WINNAARSCHEQUE                                                     */
+/* ------------------------------------------------------------------ */
+.cheque { position: relative; width: 1040px; height: 590px; padding: 34px 60px; border-radius: 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  background:
+    radial-gradient(ellipse at 50% 45%, rgba(255,255,255,.06), rgba(0,0,0,0) 60%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 0 56 16v32L28 64 0 48V16z M28 64 56 80v32 M28 64 0 80v32' fill='none' stroke='%23000' stroke-opacity='.55' stroke-width='3'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #3a3a3a, #262626);
+  border: 10px solid #c9a95a; outline: 3px solid #8a6d2c; outline-offset: -22px;
+  box-shadow: 0 30px 70px rgba(0,0,0,.7), inset 0 0 0 4px #f1df9f, inset 0 0 60px rgba(0,0,0,.6); }
+.cheque::before { content: ''; position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(115deg, transparent 8%, rgba(241,223,159,.75) 8.6%, transparent 9.4%) 0 0 / 260px 200px,
+    linear-gradient(65deg, transparent 40%, rgba(241,223,159,.55) 40.6%, transparent 41.4%) 90px 60px / 300px 260px;
+  opacity: .35; mix-blend-mode: screen; }
+.cq-corner { position: absolute; width: 70px; height: 70px; border: 0 solid #d9bd73; }
+.cq-corner.tl { left: 26px; top: 26px; border-left-width: 3px; border-top-width: 3px; }
+.cq-corner.tr { right: 26px; top: 26px; border-right-width: 3px; border-top-width: 3px; }
+.cq-corner.bl { left: 26px; bottom: 26px; border-left-width: 3px; border-bottom-width: 3px; }
+.cq-corner.br { right: 26px; bottom: 26px; border-right-width: 3px; border-bottom-width: 3px; }
+.cq-logo { width: 260px; mix-blend-mode: lighten; margin-bottom: -4px; }
+.cq-name { line-height: 1; letter-spacing: .02em; white-space: nowrap;
+  background: linear-gradient(180deg, #fbf2d5 10%, #ebd194 50%, #cba557 92%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 1px 0 #8d6f34) drop-shadow(0 2px 0 #6d5426) drop-shadow(0 8px 14px rgba(0,0,0,.6)); }
+.cq-line { white-space: nowrap; display: flex; align-items: center; gap: 18px; font-size: 25px; letter-spacing: .16em; color: #e9e2cc; margin-top: 10px; }
+.cq-line i { display: block; width: 110px; height: 2px; background: #e9e2cc; }
+.cq-badge { margin-top: 16px; padding: 10px 56px; font-size: 52px; letter-spacing: .04em; color: #1a1406; border-radius: 8px;
+  background: linear-gradient(180deg, #f5e6bb, #d6b86f); clip-path: polygon(6% 0, 94% 0, 100% 50%, 94% 100%, 6% 100%, 0 50%);
+  box-shadow: 0 0 0 3px #6d5220; }
+.cheque.small { width: 100%; height: auto; padding: 22px 18px; border-width: 6px; outline-offset: -14px; }
+.cheque.small .cq-logo { width: 130px; }
+.cheque.small .cq-line { font-size: 11px; gap: 8px; letter-spacing: .15em; }
+.cheque.small .cq-line i { width: 30px; }
+.cheque.small .cq-badge { font-size: 24px; padding: 6px 28px; }
+.cheque.small .cq-corner { width: 30px; height: 30px; }
+
+/* ------------------------------------------------------------------ */
+/*  TELEFOON ALS DESK-TABLET                                           */
+/* ------------------------------------------------------------------ */
+.desk-phone { padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom)); min-height: 100dvh;
+  background: repeating-linear-gradient(92deg, rgba(60,40,20,.10) 0 2px, transparent 2px 9px), linear-gradient(180deg, #8d7760, #6b5844); }
+.desk-strip { height: 7px; margin: 2px 24px 10px; border-radius: 4px; background: #fff; box-shadow: 0 0 14px #fff, 0 0 26px var(--bond); flex: none; }
+.phone-inner.tablet { border-radius: 14px; border: 9px solid #b98d4f; background: linear-gradient(180deg, #17191b, #0c0d0e); padding: 12px;
+  box-shadow: inset 0 0 0 3px #000, 0 0 0 2px #7a5a2c, 0 12px 24px rgba(0,0,0,.5); }
+.buzzer.dome { border: 12px solid #e9e6e0; background: radial-gradient(circle at 34% 24%, #8b8f96 0, #2a2c30 22%, #08090a 62%); color: #fff;
+  box-shadow: 0 16px 0 #9b9890, 0 26px 40px rgba(0,0,0,.6), 0 0 46px var(--bond), inset 0 -16px 30px rgba(0,0,0,.6); }
+.buzzer.dome:active { transform: translateY(10px); box-shadow: 0 6px 0 #9b9890, 0 0 80px var(--bond), inset 0 0 50px var(--bond); }
+
+/* Desks: ronde plank met dikke rand, zilveren zuil met lichtringen, visgraatvloer */
+.desks { left: 60px; right: 60px; bottom: 26px; }
+.desk { width: 420px; }
+.desk .who { width: 270px; height: 240px; margin-bottom: -14px; background: none; border-radius: 0; box-shadow: none !important; }
+.desk .who img { filter: drop-shadow(0 6px 14px rgba(0,0,0,.7)); }
+.desk .top { width: 400px; height: 58px; border-radius: 30px; border-top: 16px solid #e2d6c1;
+  background: linear-gradient(180deg, #bfae92, #83735a); }
+.desk .strip { left: 44px; right: 44px; bottom: 14px; height: 13px; border-radius: 7px; }
+.desk .pillar { width: 210px; padding: 20px 0 16px; box-shadow: 0 10px 24px rgba(0,0,0,.6); }
+.desk .pillar::before, .desk .pillar::after { top: 0; bottom: 0; width: 26px; filter: drop-shadow(0 0 7px rgba(255,255,255,.8));
+  background: repeating-linear-gradient(180deg, #8f8f96 0 30px, #fff 30px 38px), #77777d; }
+.desk .pillar::before { left: -22px; border-radius: 10px 0 0 10px; } .desk .pillar::after { right: -22px; border-radius: 0 10px 10px 0; }
+.desk .cube { width: 108px; height: 108px; }
+.desk .base { width: 330px; height: 40px; margin-top: -6px; }
+.desk-pos { top: 6px; right: 60px; }
+.studio-floor { position: absolute; left: 0; right: 0; bottom: 0; height: 190px; overflow: hidden; perspective: 500px; border-top: 6px solid #15110d; background: #6b4a30; }
+.studio-floor div { position: absolute; left: -40%; right: -40%; top: 0; height: 520px; transform-origin: top; transform: rotateX(58deg);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='60'%3E%3Crect width='120' height='60' fill='%23a57850'/%3E%3Cpath d='M0 0 60 60V30L30 0zM60 30 90 0H120L60 60z' fill='%238f6440'/%3E%3Cpath d='M0 0 60 60 120 0M0 30 30 60M30 0 60 30 90 0M120 30 90 60' stroke='%23553822' stroke-width='2' fill='none'/%3E%3C/svg%3E"); }
+.studio-floor::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.6), rgba(0,0,0,.15) 60%, rgba(0,0,0,.45)); }
+
+/* Alle desks even hoog; wie aan de beurt is, valt op door licht */
+.desk.hero .who img { filter: drop-shadow(0 0 14px var(--bond)) drop-shadow(0 0 34px var(--bond)); }
+.desk.hero .display { border-color: var(--bond); box-shadow: inset 0 0 18px #000, 0 0 26px var(--bond); }
+.desk.hero .base { box-shadow: 0 0 0 4px var(--bond), 0 0 40px var(--bond); }
