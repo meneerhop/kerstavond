@@ -120,7 +120,7 @@ function Controller({ g, seat, me, onLost }: { g: ReturnType<typeof useGame>; se
       if (!m.includes('ALREADY')) setLocal(l => { const x = { ...(l[String(it.seq)] || {}) }; delete x[slot]; return { ...l, [String(it.seq)]: x } })
       setErr(errText(e))
     }
-    refreshMe()
+    refreshMe(); g.reload()
   }
 
   const gs = giftStats(g.players, g.targets, g.rights)
@@ -235,7 +235,7 @@ function GameView({ st, it, me, players, answers, mission, submit, now }: {
         <div className="ph-big">
           <div className="ph-q" style={{ textAlign: 'center' }}>{it.text}</div>
           {out ? <Big icon="❌" title="Fout – je bent uitgeschakeld" />
-            : done('buzz') || pos >= 0 ? <Big icon={pos === 0 ? '🥇' : '🔔'} title={pos === 0 ? 'Jij was de snelste!' : `Je drukte als ${pos + 1}e`} sub={pos === 0 ? 'Zeg je antwoord hardop!' : 'Wacht af…'} />
+            : done('buzz') || pos >= 0 ? <Big icon={pos === 0 ? '🥇' : '🔔'} title={pos === 0 ? 'Jij was de snelste!' : pos < 0 ? 'Gedrukt!' : `Je drukte als ${pos + 1}e`} sub={pos === 0 ? 'Zeg je antwoord hardop!' : pos < 0 ? 'Wie was de snelste?' : 'Wacht af…'} />
             : <button className="buzzer dome" disabled={closed} style={{ '--bond': b.color2 } as any} onClick={() => submit('buzz', {})}><span>DRUK!</span></button>}
         </div>
       )

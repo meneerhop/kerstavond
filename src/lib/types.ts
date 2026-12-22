@@ -128,6 +128,7 @@ export interface Settings {
   giftDefaults: number[]          // rechten voor 1e, 2e, 3e, 4e plaats per ronde
   hintPoints: boolean             // ronde 6: meer punten bij minder hints
   showSpoilers: boolean
+  test?: boolean                  // testsessie met eigen testvragen
   autoReveal: boolean             // na afloop timer automatisch onthullen
 }
 

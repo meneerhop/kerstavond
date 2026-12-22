@@ -90,6 +90,14 @@ export function useGame(code: string | undefined, opts: { withLog?: boolean } = 
     return () => { clearInterval(poll); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('online', load) }
   }, [code, load])
 
+  // Buzzervraag open: extra vaak controleren, zodat iedereen direct ziet wie drukte
+  const buzzing = d.game?.state?.screen === 'item' && d.game?.state?.item?.kind === 'buzzer' && !d.game?.state?.item?.revealed
+  useEffect(() => {
+    if (!buzzing) return
+    const i = setInterval(load, 1000)
+    return () => clearInterval(i)
+  }, [buzzing, load])
+
   // Realtime abonnement zodra het spel-ID bekend is
   const gid = d.game?.id
   useEffect(() => {

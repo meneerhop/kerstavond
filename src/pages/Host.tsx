@@ -8,6 +8,7 @@ import { giftStats, maxGrantable } from '../lib/gifts'
 import { setSoundEnabled } from '../lib/sound'
 import { CARD_INFO, KIND_LABEL, ROUNDS, roundMeta } from '../content/rounds'
 import { DEFAULT_QUESTIONS } from '../content/questions'
+import { TEST_QUESTIONS } from '../content/testquestions'
 import { loadHost, saveHost } from './Home'
 import type { CardType, GameState, ItemResult, Player, Question, Settings } from '../lib/types'
 import { settingsOf } from '../lib/types'
@@ -70,6 +71,7 @@ function HostInner({ creds }: { creds: { id: string; code: string; secret: strin
       <div className="host-top">
         <b style={{ color: 'var(--gold-hi)' }}>QUIZMASTER</b>
         <span className="code">{game.code}</span>
+        {settings.test && <span className="pill" style={{ background: '#c26a00', color: '#fff' }}>🧪 TESTSESSIE</span>}
         <div className="conn">
           {byBondOrder(g.players).map(p => {
             const on = isOnline(p, now)
@@ -648,7 +650,7 @@ function SettingsTab(P: PP & { tvUrl: string; playUrl: string }) {
 //  VRAGENBANK
 // =====================================================================
 function Bank(P: PP) {
-  const { questions, act, busy, creds, loadQ } = P
+  const { questions, act, busy, creds, loadQ, settings } = P
   const [round, setRound] = useState(1)
   const [edit, setEdit] = useState<Question | null>(null)
   const list = questions.filter(q => q.round_no === round).sort((a, b) => a.sort - b.sort)
@@ -697,7 +699,7 @@ function Bank(P: PP) {
           <button className="btn gold" onClick={() => setEdit(blank())}>+ Nieuwe vraag</button>
           <button className="btn" onClick={exportJson}>⬇ Exporteren (JSON)</button>
           <label className="btn">⬆ Importeren<input type="file" accept=".json" style={{ display: 'none' }} onChange={e => e.target.files?.[0] && importJson(e.target.files[0])} /></label>
-          <button className="btn red" disabled={busy} onClick={() => confirm('Alle vragen vervangen door de standaardvragenbank?') && act(async () => { await rpc('bg_host_import_questions', { p_game: creds.id, p_secret: creds.secret, p_items: DEFAULT_QUESTIONS, p_replace: true }); await loadQ() }, 'Standaardvragen hersteld')}>Standaardvragen herstellen</button>
+          <button className="btn red" disabled={busy} onClick={() => confirm('Alle vragen vervangen door de standaardvragenbank?') && act(async () => { await rpc('bg_host_import_questions', { p_game: creds.id, p_secret: creds.secret, p_items: settings.test ? TEST_QUESTIONS : DEFAULT_QUESTIONS, p_replace: true }); await loadQ() }, 'Standaardvragen hersteld')}>Standaardvragen herstellen</button>
         </div>
       </div>
       <div className="box">{edit ? <QEditor q={edit} onSave={saveQ} onCancel={() => setEdit(null)} /> : <div className="note">Kies een vraag om te bewerken, of voeg een nieuwe toe.</div>}</div>

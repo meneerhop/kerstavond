@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { asset } from '../lib/bonds'
 import { errText, rpc } from '../lib/supabase'
 import { DEFAULT_QUESTIONS } from '../content/questions'
+import { TEST_QUESTIONS } from '../content/testquestions'
 import { DEFAULT_SETTINGS } from '../lib/types'
 
 export interface HostCreds { id: string; code: string; secret: string }
@@ -18,12 +19,12 @@ export default function Home() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
-  async function create() {
+  async function create(test = false) {
     if (existing && !confirm(`Er is al een spelsessie (${existing.code}) op deze laptop. Een nieuwe sessie starten?`)) return
     setBusy(true); setErr(null)
     try {
-      const g = await rpc<{ id: string; code: string; secret: string }>('bg_create_game', { p_title: null, p_settings: DEFAULT_SETTINGS })
-      await rpc('bg_host_import_questions', { p_game: g.id, p_secret: g.secret, p_items: DEFAULT_QUESTIONS, p_replace: true })
+      const g = await rpc<{ id: string; code: string; secret: string }>('bg_create_game', { p_title: test ? 'TESTSESSIE' : null, p_settings: { ...DEFAULT_SETTINGS, test } })
+      await rpc('bg_host_import_questions', { p_game: g.id, p_secret: g.secret, p_items: test ? TEST_QUESTIONS : DEFAULT_QUESTIONS, p_replace: true })
       saveHost(g)
       nav('/host')
     } catch (e) { setErr(errText(e)) } finally { setBusy(false) }
@@ -57,7 +58,8 @@ export default function Home() {
         <div className="ph-card" style={{ display: 'grid', gap: 10 }}>
           <b className="upper">Quizmaster</b>
           {existing && <button className="ph-btn ph-gold" onClick={() => nav('/host')}>Verder met sessie {existing.code}</button>}
-          <button className="ph-btn ph-ghost" disabled={busy} onClick={create}>{busy ? 'Bezig…' : 'Nieuwe spelsessie starten'}</button>
+          <button className="ph-btn ph-ghost" disabled={busy} onClick={() => create()}>{busy ? 'Bezig…' : 'Nieuwe spelsessie starten'}</button>
+          <button className="ph-btn ph-ghost" disabled={busy} onClick={() => create(true)}>🧪 Testsessie (andere vragen)</button>
           <details>
             <summary className="muted small" style={{ cursor: 'pointer' }}>Sessie herstellen op een ander apparaat</summary>
             <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>

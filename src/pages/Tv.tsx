@@ -126,6 +126,7 @@ export default function TvPage() {
       <AnimatePresence>{showMoment && <GiftMoment key={moment.id} earner={pById(moment.earner_id)} recipient={pById(moment.recipient_id || undefined)} />}</AnimatePresence>
       <Toasts items={st.screen === 'item' && moment ? [...toasts, { id: -1, node: <>🎁 {pById(moment.earner_id)?.name.toUpperCase()} PAKT EEN CADEAU VOOR {pById(moment.recipient_id || undefined)?.name.toUpperCase()}</> }] : toasts} />
       {st.paused && <div className="paused"><div className="title-xl goldtext">PAUZE</div><div className="title-s">We zijn zo terug</div></div>}
+      {settings.test && <div style={{ position: 'absolute', top: 14, right: 18, zIndex: 50, fontSize: 24, background: '#c26a00', padding: '6px 16px', borderRadius: 8 }}>TEST</div>}
       {!g.online && <div style={{ position: 'absolute', top: 16, right: 20, zIndex: 50, fontSize: 22, background: '#5a1a12', padding: '8px 14px', borderRadius: 8 }}>Verbinding herstellen…</div>}
     </Stage>
   )
