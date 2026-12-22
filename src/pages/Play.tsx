@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { BONDS, BOND_ORDER, asset, positionOf, ranked } from '../lib/bonds'
 import { Cheque } from '../components/Cheque'
-import { errText, rpc } from '../lib/supabase'
-import { serverNow, useGame, useTick } from '../lib/useGame'
+import { errText, retry, rpc } from '../lib/supabase'
+import { serverNow, useAwake, useGame, useTick } from '../lib/useGame'
 import { giftStats } from '../lib/gifts'
 import { CARD_INFO, roundMeta } from '../content/rounds'
+import { settingsOf } from '../lib/types'
 import type { BondId, GameState, LiveItem, Player } from '../lib/types'
 
 interface Seat { token: string; player_id: string; bond: BondId }
@@ -29,6 +30,7 @@ export default function PlayPage() {
 
 function Joined({ code }: { code: string }) {
   const g = useGame(code)
+  useAwake()
   const [seat, setSeat] = useState<Seat | null>(() => loadSeat(code))
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -85,7 +87,7 @@ function Joined({ code }: { code: string }) {
 function Controller({ g, seat, me, onLost }: { g: ReturnType<typeof useGame>; seat: Seat; me: Player; onLost: () => void }) {
   const st = g.game!.state as GameState
   const it = st.item
-  const now = useTick(500)
+  const now = useTick(200)
   const [tab, setTab] = useState<'spel' | 'cadeaus' | 'kaarten'>('spel')
   const [mine, setMine] = useState<{ mission?: any; answers: Record<string, any>; seq?: number }>({ answers: {} })
   const [local, setLocal] = useState<Record<string, any>>({})
@@ -114,11 +116,14 @@ function Controller({ g, seat, me, onLost }: { g: ReturnType<typeof useGame>; se
     setErr(null)
     setLocal(l => ({ ...l, [String(it.seq)]: { ...(l[String(it.seq)] || {}), [slot]: payload } }))
     navigator.vibrate?.(40)
-    try { await rpc('bg_submit', { p_token: seat.token, p_seq: it.seq, p_slot: slot, p_payload: payload }) }
+    try {   // haperende wifi: vanzelf opnieuw sturen (de database telt een antwoord nooit dubbel)
+      await retry(() => rpc('bg_submit', { p_token: seat.token, p_seq: it.seq, p_slot: slot, p_payload: payload })
+        .catch(e => { if (String(e?.message).includes('ALREADY')) return; throw e }))
+    }
     catch (e: any) {
       const m = String(e?.message || '')
       if (!m.includes('ALREADY')) setLocal(l => { const x = { ...(l[String(it.seq)] || {}) }; delete x[slot]; return { ...l, [String(it.seq)]: x } })
-      setErr(errText(e))
+      if (!(slot === 'buzz' && m.includes('CLOSED'))) setErr(errText(e))   // net te laat gedrukt: geen foutmelding nodig
     }
     refreshMe(); g.reload()
   }
@@ -126,6 +131,11 @@ function Controller({ g, seat, me, onLost }: { g: ReturnType<typeof useGame>; se
   const gs = giftStats(g.players, g.targets, g.rights)
   const myRights = g.rights.filter(r => r.earner_id === me.id && (r.status === 'open' || r.status === 'chosen'))
   const openRights = myRights.filter(r => r.status === 'open')
+  const saving = settingsOf(g.game).giftMode !== 'off' && ['item', 'round_intro', 'intro'].includes(st.screen)
+  // nieuwe vraag: vanzelf terug naar het spel
+  useEffect(() => { if (st.screen === 'item') setTab('spel') }, [st.screen, it?.seq])
+  // na de ronde een cadeau te kiezen? Meteen het juiste scherm
+  useEffect(() => { if (st.screen === 'gifts' && openRights.length > 0) setTab('cadeaus') }, [st.screen, openRights.length > 0]) // eslint-disable-line
   const myCards = g.cards.filter(c => c.player_id === me.id && c.status === 'available')
 
   return (
@@ -148,15 +158,25 @@ function Controller({ g, seat, me, onLost }: { g: ReturnType<typeof useGame>; se
 
         {!st.paused && tab === 'spel' && (
           <>
-            {openRights.length > 0 && <button className="ph-btn ph-gold" onClick={() => setTab('cadeaus')}>🎁 Je mag een cadeau pakken! Tik hier</button>}
+            {openRights.length > 0 && (saving
+              ? <div className="okmsg">🎁 {openRights.length} cadeaurecht{openRights.length > 1 ? 'en' : ''} gespaard. Pakken mag na deze ronde.</div>
+              : <button className="ph-btn ph-gold" onClick={() => setTab('cadeaus')}>🎁 Je mag {openRights.length > 1 ? `${openRights.length} cadeaus` : 'een cadeau'} pakken! Tik hier</button>)}
             <GameView st={st} it={it} me={me} players={g.players} answers={answersNow} mission={mine.mission} submit={submit} now={now} />
+            {st.mission && !st.mission.done && mine.mission?.seq === st.mission.seq && !(st.screen === 'item' && it?.kind === 'mission') && <MissionReminder text={mine.mission.text} until={st.mission.until} />}
           </>
         )}
-        {!st.paused && tab === 'cadeaus' && <GiftsView g={g} me={me} seat={seat} gs={gs} />}
+        {!st.paused && tab === 'cadeaus' && <GiftsView g={g} me={me} seat={seat} gs={gs} saving={saving} />}
         {!st.paused && tab === 'kaarten' && <CardsView g={g} me={me} seat={seat} />}
       </div>
     </div>
   )
+}
+
+/** Lopende geheime opdracht, onderaan het scherm terug te lezen. */
+function MissionReminder({ text, until }: { text: string; until: number }) {
+  const [show, setShow] = useState(false)
+  useEffect(() => { if (!show) return; const t = setTimeout(() => setShow(false), 6000); return () => clearTimeout(t) }, [show])
+  return <button className="ph-btn ph-ghost" style={{ fontSize: 16, textTransform: 'none' }} onClick={() => setShow(s => !s)}>{show ? text : `🕵️ Geheime opdracht (t/m ronde ${until}) · tik om te lezen`}</button>
 }
 
 function Big({ icon, title, sub }: { icon: string; title: string; sub?: string }) {
@@ -176,6 +196,18 @@ function GameView({ st, it, me, players, answers, mission, submit, now }: {
   const colors = ['#c0392b', '#1f6fd1', '#d4a017', '#2a9d48']
   const letters = ['A', 'B', 'C', 'D']
   const left = it?.ends_at ? Math.max(0, Math.ceil((new Date(it.ends_at).getTime() - now) / 1000)) : null
+
+  // tijd bijna om en wel iets getypt: vanzelf insturen
+  const sent = useRef(0)
+  useEffect(() => {
+    if (st.screen !== 'item' || !it?.ends_at || it.phase !== 'answer' || it.options || it.revealed || answers.answer != null || sent.current === it.seq) return
+    if (it.kind === 'buzzer' && it.answering !== me.id) return
+    if (it.kind === 'hints' && (it.hints_shown || 1) < (it.hints?.length || 0)) return   // er komt nog een hint
+    const draft = it.kind === 'music' ? (artist.trim() || title.trim() ? { artist: artist.trim(), title: title.trim() } : null) : text.trim() ? { text: text.trim() } : null
+    if (!draft || now < new Date(it.ends_at).getTime() - 600) return
+    sent.current = it.seq
+    submit('answer', draft)
+  }, [now]) // eslint-disable-line
 
   if (st.screen !== 'item' || !it) {
     const m = roundMeta(st.round)
@@ -197,10 +229,14 @@ function GameView({ st, it, me, players, answers, mission, submit, now }: {
         <div style={{ fontSize: 80 }}>{res?.ok ? '✅' : '❌'}</div>
         <div className="upper" style={{ fontSize: 26 }}>{res?.ok ? 'Goed!' : 'Helaas'}</div>
         {res?.pts ? <div style={{ fontSize: 38, color: res.pts > 0 ? '#8fffaa' : '#ff8a7a' }}>{res.pts > 0 ? '+' : ''}{res.pts}</div> : null}
+        {it.gifts?.includes(me.id) && <div className="okmsg" style={{ fontSize: 20 }}>🎁 Je verdient een cadeaurecht!</div>}
         {it.correct_text && <div className="ph-card" style={{ width: '100%' }}><div className="muted small upper">Juiste antwoord</div><div style={{ fontSize: 20 }}>{it.correct_text}</div></div>}
       </div>
     )
   }
+
+  // de presentator leest de vraag voor; iedereen gaat op hetzelfde moment open
+  if (it.open_at && now < new Date(it.open_at).getTime()) return <Big icon="👂" title="Luister naar de vraag" sub={it.kind === 'buzzer' ? 'Zo meteen mag je drukken!' : it.kind === 'music' ? 'Zo start het fragment.' : it.kind === 'board' ? 'Kijk naar de tv.' : 'Straks kan iedereen tegelijk antwoorden.'} />
 
   const timerLine = left != null && <div className="muted" style={{ textAlign: 'right' }}>⏱ {left} sec</div>
   const done = (slot = 'answer') => answers[slot] != null
@@ -210,7 +246,7 @@ function GameView({ st, it, me, players, answers, mission, submit, now }: {
     case 'board':
       return <Big icon="👀" title="Kijk goed naar de tv!" sub={left ? `Onthoud alles… nog ${left} seconden.` : 'De vragen komen zo op je telefoon.'} />
     case 'mission': {
-      const m = mission && mission.seq === it.seq ? mission : null
+      const m = mission && mission.seq === st.mission?.seq ? mission : null
       if (!m) return <Big icon="🕵️" title="Even wachten" sub="Je geheime opdracht wordt klaargezet…" />
       const judged = it.results?.[me.id]
       return (
@@ -222,8 +258,13 @@ function GameView({ st, it, me, players, answers, mission, submit, now }: {
             <div className="muted small" style={{ marginTop: 8 }}>Waard: {m.points} punten</div>
           </div>
           {judged ? <div className={judged.ok ? 'okmsg' : 'err'} style={{ width: '100%' }}>{judged.ok ? `Goedgekeurd! +${judged.pts}` : 'Afgekeurd door de quizmaster'}</div>
-            : done('claim') ? <div className="okmsg" style={{ width: '100%' }}>Gemeld! De quizmaster beoordeelt je opdracht.</div>
-            : <button className="ph-btn ph-gold" disabled={closed} onClick={() => confirm('Is je opdracht echt gelukt?') && submit('claim', { at: serverNow() })}>✅ Opdracht geslaagd!</button>}
+            : it.brief ? <div className="okmsg" style={{ width: '100%' }}>Voer hem ongemerkt uit. Je hebt de tijd t/m ronde {st.mission?.until}. Je kunt hem steeds onderaan je scherm teruglezen.</div>
+            : done('claim') ? <div className="okmsg" style={{ width: '100%' }}>Gemeld! Wacht op de ontknoping op tv…</div>
+            : closed ? null : <>
+                <div className="upper" style={{ fontSize: 22 }}>Is het gelukt?</div>
+                <button className="ph-btn ph-gold" onClick={() => submit('claim', { ok: true })}>✅ Ja, gelukt!</button>
+                <button className="ph-btn ph-ghost" onClick={() => submit('claim', { ok: false })}>❌ Nee, niet gelukt</button>
+              </>}
         </div>
       )
     }
@@ -235,7 +276,14 @@ function GameView({ st, it, me, players, answers, mission, submit, now }: {
         <div className="ph-big">
           <div className="ph-q" style={{ textAlign: 'center' }}>{it.text}</div>
           {out ? <Big icon="❌" title="Fout – je bent uitgeschakeld" />
-            : done('buzz') || pos >= 0 ? <Big icon={pos === 0 ? '🥇' : '🔔'} title={pos === 0 ? 'Jij was de snelste!' : pos < 0 ? 'Gedrukt!' : `Je drukte als ${pos + 1}e`} sub={pos === 0 ? 'Zeg je antwoord hardop!' : pos < 0 ? 'Wie was de snelste?' : 'Wacht af…'} />
+            : it.answering === me.id ? (done() ? <Big icon="📨" title="Ingestuurd" sub={answers.answer.text} /> : <>
+                {timerLine}
+                <div className="upper" style={{ fontSize: 22 }}>🥇 Jij was de snelste!</div>
+                <input className="ph-input" autoFocus placeholder="Typ je antwoord" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && text.trim() && submit('answer', { text: text.trim() })} />
+                <button className="ph-btn ph-gold" disabled={!text.trim()} onClick={() => submit('answer', { text: text.trim() })}>Insturen</button>
+              </>)
+            : it.answering && !done('buzz') ? <Big icon="🔔" title={`${players.find(p => p.id === it.answering)?.name} was sneller`} sub="Fout antwoord? Dan mag jij weer drukken." />
+            : done('buzz') || pos >= 0 ? <Big icon={pos === 0 ? '🥇' : '🔔'} title={pos === 0 ? 'Jij was de snelste!' : pos < 0 ? 'Gedrukt!' : `Je drukte als ${pos + 1}e`} sub={pos === 0 ? 'Jij mag zo antwoorden!' : pos < 0 ? 'Wie was de snelste?' : 'Wacht af…'} />
             : <button className="buzzer dome" disabled={closed} style={{ '--bond': b.color2 } as any} onClick={() => submit('buzz', {})}><span>DRUK!</span></button>}
         </div>
       )
@@ -248,6 +296,7 @@ function GameView({ st, it, me, players, answers, mission, submit, now }: {
     if (done('wager')) return <Big icon="🔒" title={`Inzet: ${answers.wager.amount} punten`} sub="Wacht tot iedereen heeft ingezet." />
     return (
       <div className="ph-big">
+        {timerLine}
         <div className="upper" style={{ fontSize: 22 }}>Hoeveel zet je in?</div>
         <div className="muted">Categorie: {it.category}</div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, width: '100%' }}>
@@ -302,34 +351,38 @@ function GameView({ st, it, me, players, answers, mission, submit, now }: {
   )
 }
 
-function GiftsView({ g, me, seat, gs }: { g: ReturnType<typeof useGame>; me: Player; seat: Seat; gs: ReturnType<typeof giftStats> }) {
+function GiftsView({ g, me, seat, gs, saving }: { saving: boolean; g: ReturnType<typeof useGame>; me: Player; seat: Seat; gs: ReturnType<typeof giftStats> }) {
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const open = g.rights.filter(r => r.earner_id === me.id && r.status === 'open')
-  const chosen = g.rights.filter(r => r.earner_id === me.id && r.status === 'chosen')
+  const [spent, setSpent] = useState<string[]>([])   // zojuist gebruikt, ook als het scherm nog niet is bijgewerkt
+  const open = g.rights.filter(r => r.earner_id === me.id && r.status === 'open' && !spent.includes(r.id))
+  // blijft na het afvinken nog even staan, zodat je weet voor wie je iets moet pakken
+  const chosen = g.rights.filter(r => r.earner_id === me.id && (r.status === 'chosen' || (r.status === 'used' && r.chosen_at && serverNow() - new Date(r.chosen_at).getTime() < 180000)))
   const others = gs.stats.filter(s => s.player.id !== me.id)
   const mine = gs.stats.find(s => s.player.id === me.id)
   async function choose(rid: string, pid: string) {
     setBusy(true); setErr(null)
-    try { await rpc('bg_choose_gift', { p_token: seat.token, p_right: rid, p_recipient: pid }); navigator.vibrate?.([60, 40, 60]) }
-    catch (e) { setErr(errText(e)) } finally { setBusy(false) }
+    try { await rpc('bg_choose_gift', { p_token: seat.token, p_right: rid, p_recipient: pid }); setSpent(x => [...x, rid]); g.reload(); navigator.vibrate?.([60, 40, 60]) }
+    catch (e: any) {   // keuze was toch al aangekomen: gewoon bijwerken
+      if (String(e?.message).includes('NOT_OPEN')) { setSpent(x => [...x, rid]); g.reload() } else setErr(errText(e))
+    } finally { setBusy(false) }
   }
   return (
     <>
       {err && <div className="err">{err}</div>}
       {chosen.map(r => {
         const p = g.players.find(x => x.id === r.recipient_id)
-        return <div key={r.id} className="okmsg" style={{ fontSize: 18 }}>🎁 Pak nu een cadeau voor <b>{p?.name}</b> onder de kerstboom! De quizmaster bevestigt het uitpakken.</div>
+        return <div key={r.id} className="okmsg" style={{ fontSize: 18 }}>🎁 Pak nu een cadeau voor <b>{p?.name}</b> onder de kerstboom!</div>
       })}
       {open.length > 0 ? (
         <div className="ph-card" style={{ display: 'grid', gap: 10 }}>
           <div className="upper">Je hebt {open.length} cadeaurecht{open.length > 1 ? 'en' : ''}</div>
-          <div className="muted small">Voor wie pak je een cadeau? (Nooit voor jezelf!)</div>
+          <div className="muted small">{saving ? 'Gespaard! Na deze ronde kies je voor wie je een cadeau pakt.' : 'Voor wie pak je een cadeau? (Nooit voor jezelf!)'}</div>
           {others.map(s => {
             const full = s.remaining <= 0
             const bb = BONDS[s.player.bond]
             return (
-              <button key={s.player.id} className="ph-btn" disabled={busy || full} onClick={() => choose(open[0].id, s.player.id)}
+              <button key={s.player.id} className="ph-btn" disabled={busy || full || saving} onClick={() => choose(open[0].id, s.player.id)}
                 style={{ background: `linear-gradient(90deg, ${bb.color}, #111 85%)`, border: '2px solid #6b5b33' }}>
                 <img src={bb.logo} style={{ width: 44, height: 44, borderRadius: 8 }} />
                 <div><div>{s.player.name.toUpperCase()}</div><div className="small" style={{ opacity: .85 }}>{full ? 'Heeft al alles' : `nog ${s.remaining} tegoed`}</div></div>

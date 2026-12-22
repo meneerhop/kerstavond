@@ -1,0 +1,23 @@
+Testtools voor De Bondgenoten - Kersteditie 2026
+Alles draait lokaal met een nagebouwde database. De echte Supabase-database wordt niet geraakt.
+
+Eenmalig, in de map kerstavond (nodig: Node 20.11 of nieuwer en Google Chrome):
+  npm ci
+  npm i --no-save playwright @electric-sql/pglite
+
+Testen:
+  node testtools/test.mjs pauze    pauze, wacht even, buzzer, tweede dashboard (2 min)
+  node testtools/test.mjs punten   klopt de puntentelling bij heel slechte wifi? (2 min)
+  node testtools/test.mjs avond    volledige avond met testvragen, zonder kliks (16 min)
+  node testtools/test.mjs haper    idem, met slechte wifi: 12% van de verzoeken mislukt
+  node testtools/test.mjs echt     idem met de echte vragen (30 min) - LET OP: verklapt vragen
+
+Onderaan de uitvoer staat FOUTEN. Een lege lijst [] is goed. Schermafbeeldingen staan in testtools/shots.
+Chrome op een andere plek? Zet de omgevingsvariabele CHROME op het volledige pad.
+
+Stem opnieuw opnemen (alleen als een vraagtekst is gewijzigd):
+  npx esbuild testtools/lines.ts --bundle --platform=node --format=cjs --outfile=testtools/lines.cjs
+  node testtools/lines.cjs         maakt lines.json (LET OP: hier staan alle vraagteksten in)
+  cd testtools && python rec.py    pip: piper-tts sherpa-onnx soundfile scipy
+Modellen van github.com/k2-fsa/sherpa-onnx/releases, uitgepakt in de map testtools:
+  tts-models/vits-piper-nl_NL-pim-medium.tar.bz2 en asr-models/sherpa-onnx-whisper-small.tar.bz2

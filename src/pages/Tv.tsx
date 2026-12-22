@@ -2,7 +2,12 @@ import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { useParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { QRCodeSVG } from 'qrcode.react'
-import { useGame, useTick } from '../lib/useGame'
+import { serverNow, useAwake, useGame, useTick } from '../lib/useGame'
+import { cached, preload } from '../lib/preload'
+import voices from '../content/voice.json'
+import { DEFAULT_QUESTIONS } from '../content/questions'
+import { TEST_QUESTIONS } from '../content/testquestions'
+import { hasVoice, say, studioSecs, voiceKey } from '../lib/speech'
 import { BONDS, asset, byBondOrder, isOnline, ranked } from '../lib/bonds'
 import { giftStats } from '../lib/gifts'
 import { sfx, setSoundEnabled, unlockAudio } from '../lib/sound'
@@ -14,6 +19,26 @@ import { settingsOf } from '../lib/types'
 
 const fade = { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: .6 } }
 
+const media = (p: string) => p.startsWith('http') ? p : `${import.meta.env.BASE_URL}${p}`
+
+/** Presentator: opgenomen stem als die er is, anders de Nederlandse stem van de browser. */
+let voiceAudio: HTMLAudioElement | null = null
+function hush() { voiceAudio?.pause(); voiceAudio = null; try { speechSynthesis.cancel() } catch { /* niet ondersteund */ } }
+function speak(text: string) {
+  hush()
+  if (!text) return
+  const browserVoice = () => { try {
+    const u = new SpeechSynthesisUtterance(text); u.lang = 'nl-NL'
+    const vs = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith('nl'))
+    u.voice = vs.find(v => /natural|google/i.test(v.name)) || vs[0] || null
+    speechSynthesis.speak(u)
+  } catch { /* geen stem beschikbaar */ } }
+  if (!hasVoice(text)) return browserVoice()
+  voiceAudio = new Audio(cached(media(`media/stem/${voiceKey(text)}.mp3`)))
+  const a = voiceAudio
+  a.play().catch(e => { if (a === voiceAudio && e?.name !== 'AbortError') browserVoice() })   // opname niet te laden
+}
+
 export default function TvPage() {
   const { code } = useParams()
   const g = useGame(code)
@@ -22,6 +47,14 @@ export default function TvPage() {
   const st = g.game?.state as GameState | undefined
   const settings = settingsOf(g.game)
   useEffect(() => setSoundEnabled(settings.sound), [settings.sound])
+  useAwake()
+  // alles alvast binnenhalen: leidervideo, stem en muziek
+  const test = g.game ? !!settings.test : null
+  useEffect(() => {
+    if (test == null) return
+    const music = (test ? TEST_QUESTIONS : DEFAULT_QUESTIONS).map(q => q.body.audio).filter((a): a is string => !!a && !a.startsWith('http'))
+    preload([asset('leader.mp4'), ...Object.keys(voices).map(k => media(`media/stem/${k}.mp3`)), ...music.map(media)])
+  }, [test])
 
   // ---------- geluid bij overgangen ----------
   const prev = useRef<{ screen?: string; seq?: number; revealed?: boolean; leader?: string; answered?: number; buzz?: string; claimed?: number }>({})
@@ -52,13 +85,32 @@ export default function TvPage() {
     prev.current = { screen: st.screen, seq: it?.seq, revealed: !!it?.revealed, leader: leader?.id, answered, buzz: firstBuzz, claimed }
   })
 
+  // ---------- presentator ----------
+  const it0 = st?.item
+  const line = !st || st.paused ? null
+    : st.screen === 'round_intro' ? { id: `r${st.round}-${st.seq}`, text: say.round(st.round || 0) }
+    : st.screen === 'end' && (st.endStep || 0) >= 2 && leader ? { id: 'winner', text: say.winner(leader.name) }
+    : st.screen === 'item' && it0?.answering && !it0.revealed ? { id: `b${it0.seq}${it0.answering}`, text: say.buzz(g.players.find(p => p.id === it0.answering)?.name || '') }
+    : st.screen === 'item' && it0?.speak && !it0.revealed && serverNow() - it0.speak.at < 6000 ? { id: `i${it0.speak.at}`, text: it0.speak.text }
+    : null
+  const spoken = useRef('')
+  useEffect(() => {
+    if (!started || !settings.presenter || !line || spoken.current === line.id) return
+    spoken.current = line.id
+    const t = setTimeout(() => speak(line.text), line.id === 'winner' ? 1500 : line.id[0] === 'b' ? 250 : 400)   // na het overgangsgeluid
+    timers.current.push(t)
+  }, [started, settings.presenter, line?.id]) // eslint-disable-line
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([])
+  // stil bij pauze, bij het antwoord en bij een ander scherm
+  useEffect(() => () => { timers.current.forEach(clearTimeout); timers.current = []; hush() }, [st?.paused, st?.screen, it0?.seq, it0?.revealed, it0?.phase])
+
   // ---------- events → toasts en cadeaumomenten ----------
   const seenEvent = useRef<number | null>(null)
   const [toasts, setToasts] = useState<{ id: number; node: ReactNode }[]>([])
   const pById = useCallback((id?: string) => g.players.find(p => p.id === id), [g.players])
   useEffect(() => {
-    if (!g.events.length) return
-    const last = g.events[g.events.length - 1].id
+    if (g.loading || !g.game) return
+    const last = g.events[g.events.length - 1]?.id ?? 0
     if (seenEvent.current == null) { seenEvent.current = last; return }
     const fresh = g.events.filter(e => e.id > (seenEvent.current as number))
     seenEvent.current = last
@@ -75,12 +127,13 @@ export default function TvPage() {
         node = <><img src={p && BONDS[p.bond].logo} />{p?.name.toUpperCase()} VERDIENT DE KAART {c?.icon} {c?.name}</>
         started && sfx('card')
       } else if (e.type === 'rights') {
-        node = <><img src={p && BONDS[p.bond].logo} />{p?.name.toUpperCase()} VERDIENT {e.data.count} 🎁 CADEAURECHT{e.data.count > 1 ? 'EN' : ''}</>
+        if (st?.screen !== 'item') node = <><img src={p && BONDS[p.bond].logo} />{p?.name.toUpperCase()} VERDIENT {e.data.count} 🎁 CADEAURECHT{e.data.count > 1 ? 'EN' : ''}</>
         started && sfx('gift')
       } else if (e.type === 'gift_used') {
-        node = <>🎁 {t?.name.toUpperCase()} HEEFT ZIJN CADEAU UITGEPAKT</>
+        node = <>🎁 {t?.name.toUpperCase()} HEEFT EEN CADEAU GEKREGEN</>
       } else if (e.type === 'gift_chosen') {
         started && sfx('gift')
+        if (st?.screen === 'item') node = <>🎁 {p?.name.toUpperCase()} PAKT EEN CADEAU VOOR {t?.name.toUpperCase()}</>
       } else if (e.type === 'message') {
         node = <>{e.data.text}</>
       }
@@ -93,7 +146,7 @@ export default function TvPage() {
   }, [g.events, pById, started])
 
   // Actueel cadeaumoment: gekozen, nog niet uitgepakt
-  const moment = useMemo(() => g.rights.filter(r => r.status === 'chosen').sort((a, b) => +new Date(b.chosen_at || 0) - +new Date(a.chosen_at || 0))[0], [g.rights])
+  const moment = useMemo(() => g.rights.filter(r => r.status === 'chosen').sort((a, b) => +new Date(a.chosen_at || 0) - +new Date(b.chosen_at || 0))[0], [g.rights])
 
   if (!started) return (
     <div className="tv-start">
@@ -114,17 +167,18 @@ export default function TvPage() {
       <AnimatePresence mode="wait">
         <motion.div key={st.screen + (st.screen === 'item' ? '-' + it?.seq : st.screen === 'round_intro' ? '-' + st.round : st.screen === 'intro' ? '-' + st.intro : '')} className="layer" {...fade}>
           {st.screen === 'lobby' && <Lobby code={g.game.code} players={g.players} now={now} />}
-          {st.screen === 'intro' && <Intro nonce={st.intro || 0} players={g.players} />}
+          {st.screen === 'intro' && <Intro nonce={st.intro || 0} players={g.players} presenter={settings.presenter} />}
           {st.screen === 'ranking' && <RankingBoard players={g.players} />}
-          {st.screen === 'round_intro' && <RoundIntro round={st.round || 1} />}
-          {st.screen === 'item' && it && <ItemScreen it={it} players={g.players} now={now} st={st} />}
+          {st.screen === 'round_intro' && <><RoundIntro round={st.round || 1} />{st.advance_at && <div className="gplate next-up">WE BEGINNEN OVER <b className="goldtext">{Math.max(0, Math.ceil((new Date(st.advance_at).getTime() - now) / 1000))}</b></div>}</>}
+          {st.screen === 'item' && it && <><ItemScreen it={it} players={g.players} now={now} st={st} /><NextUp it={it} now={now} /></>}
           {st.screen === 'round_results' && <RoundResults st={st} players={g.players} />}
           {st.screen === 'gifts' && <Gifts g={g} />}
+          {(st.screen === 'round_results' || st.screen === 'gifts') && st.advance_at && <div className="gplate next-up">{(st.round || 0) >= 8 ? 'EINDSTAND' : 'WE GAAN VERDER'} OVER <b className="goldtext">{Math.max(0, Math.ceil((new Date(st.advance_at).getTime() - now) / 1000))}</b></div>}
           {st.screen === 'end' && <End players={g.players} step={st.endStep || 0} gifts={giftStats(g.players, g.targets, g.rights)} />}
         </motion.div>
       </AnimatePresence>
       <AnimatePresence>{showMoment && <GiftMoment key={moment.id} earner={pById(moment.earner_id)} recipient={pById(moment.recipient_id || undefined)} />}</AnimatePresence>
-      <Toasts items={st.screen === 'item' && moment ? [...toasts, { id: -1, node: <>🎁 {pById(moment.earner_id)?.name.toUpperCase()} PAKT EEN CADEAU VOOR {pById(moment.recipient_id || undefined)?.name.toUpperCase()}</> }] : toasts} />
+      <Toasts items={toasts} />
       {st.paused && <div className="paused"><div className="title-xl goldtext">PAUZE</div><div className="title-s">We zijn zo terug</div></div>}
       {settings.test && <div style={{ position: 'absolute', top: 14, right: 18, zIndex: 50, fontSize: 24, background: '#c26a00', padding: '6px 16px', borderRadius: 8 }}>TEST</div>}
       {!g.online && <div style={{ position: 'absolute', top: 16, right: 20, zIndex: 50, fontSize: 22, background: '#5a1a12', padding: '8px 14px', borderRadius: 8 }}>Verbinding herstellen…</div>}
@@ -172,11 +226,12 @@ function Lobby({ code, players, now }: { code: string; players: Player[]; now: n
 }
 
 // =====================================================================
-function Intro({ nonce, players }: { nonce: number; players: Player[] }) {
+function Intro({ nonce, players, presenter }: { nonce: number; players: Player[]; presenter: boolean }) {
   type Ph = 'video' | 'studio' | 'title' | 'bond' | 'ranking'
   const [ph, setPh] = useState<Ph>('video')
   const [bi, setBi] = useState(0)
   const vid = useRef<HTMLVideoElement>(null)
+  const video = useMemo(() => cached(asset('leader.mp4')), [nonce])
   const order = byBondOrder(players)
   useEffect(() => { setPh('video'); setBi(0) }, [nonce])
   useEffect(() => {
@@ -184,7 +239,10 @@ function Intro({ nonce, players }: { nonce: number; players: Player[] }) {
       const v = vid.current
       if (v) { v.currentTime = 0; v.play().catch(() => setPh('studio')) }
     }
-    if (ph === 'studio') { sfx('whoosh'); const t = setTimeout(() => setPh('title'), 5000); return () => clearTimeout(t) }
+    if (ph === 'studio') {
+      sfx('whoosh'); if (presenter) speak(say.welcome)
+      const t = setTimeout(() => setPh('title'), studioSecs(presenter) * 1000); return () => clearTimeout(t)
+    }
     if (ph === 'title') { sfx('hit'); const t = setTimeout(() => setPh('bond'), 5500); return () => clearTimeout(t) }
     if (ph === 'bond') {
       sfx('whoosh'); setTimeout(() => sfx('hit'), 350)
@@ -198,7 +256,7 @@ function Intro({ nonce, players }: { nonce: number; players: Player[] }) {
     <AnimatePresence mode="wait">
       {ph === 'video' && (
         <motion.div key="v" className="layer" {...fade} style={{ background: '#000' }}>
-          <video ref={vid} src={asset('leader.mp4')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline onEnded={() => setPh('studio')} />
+          <video ref={vid} src={video} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline onEnded={() => setPh('studio')} />
         </motion.div>
       )}
       {ph === 'studio' && (
@@ -272,6 +330,13 @@ function RoundIntro({ round }: { round: number }) {
 }
 
 // =====================================================================
+/** Rechtsboven, nadat het antwoord is getoond. */
+function NextUp({ it, now }: { it: LiveItem; now: number }) {
+  if (!it.next_at) return null
+  const s = Math.max(0, Math.ceil((new Date(it.next_at).getTime() - now) / 1000))
+  return <div className="gplate next-up">{it.brief ? 'VOLGENDE RONDE' : it.index + 1 < it.total ? 'VOLGENDE VRAAG' : 'RONDEUITSLAG'} OVER <b className="goldtext">{s}</b></div>
+}
+
 function Head({ it }: { it: LiveItem }) {
   const m = roundMeta(it.round)
   return (
@@ -287,7 +352,7 @@ function Answered({ it, players }: { it: LiveItem; players: Player[] }) {
   const since = it.phase_at ? new Date(it.phase_at).getTime() : 0
   return (
     <div className="answered">
-      <span className="lbl">{it.phase === 'wager' ? 'Inzet bepaald' : 'Geantwoord'}</span>
+      <span className="lbl">{it.phase === 'wager' ? 'Inzet bepaald' : it.kind === 'mission' ? 'Gemeld' : 'Geantwoord'}</span>
       {byBondOrder(players).map(p => {
         const on = p.answered_seq === it.seq && (!p.answered_at || new Date(p.answered_at).getTime() >= since - 1500)
         return <img key={p.id} src={BONDS[p.bond].logo} className={on ? 'on' : ''} />
@@ -309,6 +374,7 @@ function ResultsStrip({ it, players }: { it: LiveItem; players: Player[] }) {
               <div>{p.name.toUpperCase()}</div>
               <div className="txt">{r?.text || (it.kind === 'wager' && r?.wager ? '' : '—')}{r?.wager ? ` inzet ${r.wager}` : ''}</div>
             </div>
+            {it.gifts?.includes(p.id) && <motion.span initial={{ scale: 0 }} animate={{ scale: [0, 1.6, 1] }} style={{ fontSize: 34 }}>🎁</motion.span>}
             <div className={r?.ok ? 'r-ok' : 'r-bad'}>{r?.ok ? '✓' : '✗'}</div>
             <div style={{ fontSize: 34, minWidth: 54, textAlign: 'right', color: (r?.pts || 0) < 0 ? '#ff8a7a' : '#f1e1a8' }}>{r?.pts ? (r.pts > 0 ? '+' : '') + r.pts : '0'}</div>
           </motion.div>
@@ -320,19 +386,25 @@ function ResultsStrip({ it, players }: { it: LiveItem; players: Player[] }) {
 
 function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[]; now: number; st: GameState }) {
   const audio = useRef<HTMLAudioElement>(null)
+  // zolang de presentator voorleest: nog geen antwoorden, timer of muziek
+  const open = !it.open_at || now >= new Date(it.open_at).getTime()
+  const playing = useRef<number | null>(null)
+  const song = useMemo(() => it.audio ? (it.audio.startsWith('http') ? it.audio : cached(media(it.audio))) : undefined, [it.audio])
   useEffect(() => {
-    if (it.kind === 'music' && it.audio && it.play && audio.current) {
-      audio.current.currentTime = 0
-      audio.current.play().catch(() => {})
-    }
-  }, [it.play, it.audio, it.kind])
-  useEffect(() => { if (it.revealed && audio.current) audio.current.pause() }, [it.revealed])
+    const a = audio.current
+    if (!a || it.kind !== 'music' || !it.play) return
+    if (!open) playing.current = null                       // wordt (opnieuw) voorgelezen: straks vanaf het begin
+    const again = playing.current !== it.play               // nieuw fragment, of 'Fragment opnieuw'
+    if (!open || st.paused || (it.revealed && !again)) { a.pause(); return }
+    if (again) { playing.current = it.play; a.currentTime = 0 }
+    a.play().catch(() => {})
+  }, [it.play, it.kind, it.revealed, open, st.paused])
   const onTick = useCallback((s: number) => { if (s <= 5 && s > 0) sfx(s <= 3 ? 'tickHigh' : 'tick') }, [])
-  const timer = !st.paused && <Countdown endsAt={it.ends_at} duration={it.duration} now={now} onTick={onTick} />
+  const timer = !open ? <Listening /> : !st.paused && <Countdown endsAt={it.ends_at} duration={it.duration} fast={it.fast} now={now} onTick={onTick} />
 
   // ---------- geheugenbord ----------
   if (it.kind === 'board') {
-    const hidden = it.board_hidden || (it.ends_at ? new Date(it.ends_at).getTime() < now : false)
+    const hidden = !open || it.board_hidden || (it.ends_at ? new Date(it.ends_at).getTime() < now : false)
     return (
       <>
         <Head it={it} />
@@ -345,7 +417,7 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
           ))}
         </div>
         {timer}
-        {hidden && <div className="correct-banner gplate" style={{ top: 'auto', bottom: 30, fontSize: 44, padding: '14px 50px' }}>DE VRAGEN KOMEN OP JE TELEFOON</div>}
+        {hidden && open && <div className="correct-banner gplate" style={{ top: 'auto', bottom: 30, fontSize: 44, padding: '14px 50px' }}>DE VRAGEN KOMEN OP JE TELEFOON</div>}
       </>
     )
   }
@@ -359,12 +431,10 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
           <div className="layer center">
             <motion.div animate={{ scale: [1, 1.04, 1] }} transition={{ repeat: Infinity, duration: 3 }} className="gplate" style={{ padding: '40px 80px', textAlign: 'center' }}>
               <div style={{ fontSize: 120 }}>🕵️</div>
-              <div className="title-l goldtext">DE SABOTEURS ZIJN ACTIEF</div>
-              <div className="title-s" style={{ marginTop: 16, color: '#cfc3a0' }}>Iedereen heeft een geheime opdracht. Let goed op…</div>
+              <div className="title-l goldtext">{it.brief ? 'DE SABOTEURS ZIJN ACTIEF' : 'DE ONTKNOPING'}</div>
+              <div className="title-s" style={{ marginTop: 16, color: '#cfc3a0' }}>{it.brief ? <>Bekijk je geheime opdracht op je telefoon.<br />Je hebt de tijd t/m ronde {st.mission?.until}. Vertrouw niemand…</> : 'Is jouw opdracht gelukt? Meld het op je telefoon.'}</div>
             </motion.div>
-            <div className="title-s" style={{ marginTop: 40, textShadow: '0 2px 8px #000' }}>
-              {Object.values(it.results || {}).filter(r => r.ok).length} OPDRACHT(EN) GESLAAGD
-            </div>
+            {!it.brief && <Answered it={it} players={players} />}
           </div>
         ) : (
           <div style={{ position: 'absolute', left: 140, right: 140, top: 200, display: 'flex', flexDirection: 'column', gap: 22 }}>
@@ -406,12 +476,13 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
             <motion.div key={(hero?.id || 'none') + (winner ? 'w' : '') + (it.revealed ? 'r' : '')} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
               style={{ fontSize: 34, color: winner ? '#8fffaa' : '#f1e1a8' }}>
               {it.revealed
-                ? <>{winner && hero ? `${hero.name.toUpperCase()} HEEFT HET GOED! ` : ''}ANTWOORD: <span style={{ color: '#fff' }}>{it.correct_text}</span></>
-                : hero ? <>{hero.name.toUpperCase()} DRUKTE ALS EERSTE!</>
-                : <motion.span animate={{ opacity: [.5, 1, .5] }} transition={{ repeat: Infinity, duration: 1.4 }}>DRUK OP DE KNOP!</motion.span>}
+                ? <>{winner && hero ? `${hero.name.toUpperCase()} HEEFT HET GOED!${it.gifts?.includes(hero.id) ? ' +🎁' : ''} ` : ''}ANTWOORD: <span style={{ color: '#fff' }}>{it.correct_text}</span></>
+                : hero ? <>{hero.name.toUpperCase()} {it.answering === hero.id ? 'GEEFT ANTWOORD…' : 'DRUKTE ALS EERSTE!'}</>
+                : !open ? <>LUISTER NAAR DE VRAAG…</> : <motion.span animate={{ opacity: [.5, 1, .5] }} transition={{ repeat: Infinity, duration: 1.4 }}>DRUK OP DE KNOP!</motion.span>}
             </motion.div>
           </AnimatePresence>
         </div>
+        {it.answering && it.ends_at && !it.revealed && <div className="buzz-clock">{Math.max(0, Math.ceil((new Date(it.ends_at).getTime() - now) / 1000))}</div>}
         <div className="studio-floor"><div /></div>
         <div className="desks">
           {byBondOrder(players).map(p => {
@@ -457,7 +528,7 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
         </div>
         {it.revealed
           ? <motion.div className="correct-banner gplate" style={{ top: 'auto', bottom: 190 }} initial={{ scale: .4 }} animate={{ scale: 1 }}><small>IK BEN…</small><span className="goldtext">{it.correct_text}</span></motion.div>
-          : <div style={{ position: 'absolute', right: 80, top: 60, fontSize: 30, color: '#f1e1a8', textShadow: '0 2px 6px #000' }}>NU NOG {(it.hints?.length || 5) - (it.hints_shown || 1) + 1}× PUNTEN</div>}
+          : <div style={{ position: 'absolute', right: 80, top: 60, fontSize: 30, color: '#f1e1a8', textShadow: '0 2px 6px #000' }}>NU NOG {(it.hints?.length || 5) - (it.hints_shown || 1) + 1}× PUNTEN{it.ends_at && (it.hints_shown || 1) < (it.hints?.length || 0) ? ` · HINT OVER ${Math.max(0, Math.ceil((new Date(it.ends_at).getTime() - now) / 1000))}` : ''}</div>}
         {!it.revealed && <Answered it={it} players={players} />}
         <ResultsStrip it={it} players={players} />
       </>
@@ -478,6 +549,7 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
             {(it.wagers || [1, 2, 3, 5]).map(w => <div key={w} className="gframe" style={{ width: 170, height: 170, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 90 }}><span className="goldtext">{w}</span></div>)}
           </div>
         </div>
+        {timer}
         <Answered it={it} players={players} />
       </>
     )
@@ -489,7 +561,7 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
   return (
     <>
       <Head it={it} />
-      {it.kind === 'music' && <audio ref={audio} src={it.audio ? (it.audio.startsWith('http') ? it.audio : `${import.meta.env.BASE_URL}${it.audio}`) : undefined} preload="auto" />}
+      {it.kind === 'music' && <audio ref={audio} src={song} preload="auto" />}
       <div className="q-text gframe" style={it.options ? undefined : { top: 230, minHeight: 300 }}>
         {it.kind === 'music' && !it.revealed
           ? <div className="center" style={{ gap: 20 }}>
@@ -509,7 +581,7 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
           </div>)}
         </div>
       )}
-      {it.options && (
+      {it.options && (open || it.revealed) && (
         <div className="opts" style={it.wagers_shown ? { top: 560 } : undefined}>
           {it.options.map((o, i) => (
             <motion.div key={i} className={'gframe opt' + (it.revealed ? (i === it.correct_index ? ' right' : ' wrong') : '')}
@@ -526,7 +598,7 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
         </motion.div>
       )}
       {!it.revealed && timer}
-      {!it.revealed && <Answered it={it} players={players} />}
+      {!it.revealed && open && <Answered it={it} players={players} />}
       {it.revealed && !it.options && <ResultsStrip it={it} players={players} />}
       {it.revealed && it.options && <ResultsMini it={it} players={players} />}
     </>
@@ -545,6 +617,7 @@ function ResultsMini({ it, players }: { it: LiveItem; players: Player[] }) {
             {p.name.toUpperCase()}
             <span style={{ color: r?.ok ? '#8fffaa' : '#ff8a7a', fontSize: 38 }}>{r?.ok ? '✓' : '✗'}</span>
             <span style={{ color: (r?.pts || 0) < 0 ? '#ff8a7a' : '#f1e1a8' }}>{r?.pts ? (r.pts > 0 ? '+' : '') + r.pts : 0}</span>
+            {it.gifts?.includes(p.id) && <motion.span initial={{ scale: 0 }} animate={{ scale: [0, 1.6, 1] }} style={{ fontSize: 38 }}>🎁</motion.span>}
           </motion.div>
         )
       })}
@@ -552,12 +625,16 @@ function ResultsMini({ it, players }: { it: LiveItem; players: Player[] }) {
   )
 }
 
-function Equalizer() {
+function Listening() {
+  return <div className="listening gplate"><Equalizer small /> LUISTER GOED…</div>
+}
+
+function Equalizer({ small }: { small?: boolean } = {}) {
   return (
-    <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', height: 90 }}>
-      {Array.from({ length: 12 }).map((_, i) => (
-        <motion.div key={i} style={{ width: 18, background: 'linear-gradient(180deg,#f6e7b4,#a98c4a)', borderRadius: 4 }}
-          animate={{ height: [20, 90, 35, 70, 20] }} transition={{ repeat: Infinity, duration: 1 + (i % 4) * .25, delay: i * .07 }} />
+    <div style={{ display: 'flex', gap: small ? 5 : 10, alignItems: 'flex-end', height: small ? 40 : 90 }}>
+      {Array.from({ length: small ? 5 : 12 }).map((_, i) => (
+        <motion.div key={i} style={{ width: small ? 8 : 18, background: 'linear-gradient(180deg,#f6e7b4,#a98c4a)', borderRadius: 4 }}
+          animate={{ height: small ? [10, 38, 16, 30, 10] : [20, 90, 35, 70, 20] }} transition={{ repeat: Infinity, duration: 1 + (i % 4) * .25, delay: i * .07 }} />
       ))}
     </div>
   )
@@ -585,6 +662,7 @@ function Gifts({ g }: { g: ReturnType<typeof useGame> }) {
       <div className="gplate" style={{ position: 'absolute', left: '50%', top: 60, transform: 'translateX(-50%)', padding: '18px 60px', textAlign: 'center', whiteSpace: 'nowrap' }}>
         <div className="title-m">🎁 <span className="goldtext">CADEAUTJES</span> 🎁</div>
         <div style={{ fontSize: 28, color: '#cfc3a0', marginTop: 6 }}>{s.unwrapped} VAN DE {s.total} UITGEPAKT · {s.open} RECHT{s.open === 1 ? '' : 'EN'} OPEN</div>
+        {s.open > 0 && <div style={{ fontSize: 30, color: '#f1e1a8', marginTop: 6 }}>KIES OP JE TELEFOON: {byBondOrder(g.players).filter(p => s.stats.find(x => x.player.id === p.id)?.openRights).map(p => p.name.toUpperCase()).join(' · ')}</div>}
       </div>
       <div className="gift-grid">
         {byBondOrder(g.players).map((p, i) => {
@@ -649,6 +727,7 @@ function End({ players, step, gifts }: { players: Player[]; step: number; gifts:
         </div>
       )}
       {step === 1 && <RankingBoard players={players} />}
+      {step === 1 && order[1] && order[0].score === order[1].score && <div className="gplate" style={{ position: 'absolute', left: '50%', bottom: 24, transform: 'translateX(-50%)', padding: '12px 40px', fontSize: 32, whiteSpace: 'nowrap', zIndex: 6 }}>GELIJKE STAND! <span className="goldtext">DE MEESTE GOEDE ANTWOORDEN</span> GEVEN DE DOORSLAG</div>}
       {step >= 2 && winner && (
         <div className="layer center" style={{ background: `radial-gradient(circle, ${BONDS[winner.bond].color}55, rgba(0,0,0,.85) 70%)` }}>
           <Confetti />

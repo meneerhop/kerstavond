@@ -1,12 +1,13 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useGame, useTick } from '../lib/useGame'
+import { useAwake, useGame, useTick } from '../lib/useGame'
 import { errText, rpc } from '../lib/supabase'
 import { BONDS, byBondOrder, isOnline, positionOf, ranked } from '../lib/bonds'
 import { AnswerRow, Host, roundItems } from '../lib/engine'
 import { giftStats, maxGrantable } from '../lib/gifts'
 import { setSoundEnabled } from '../lib/sound'
-import { CARD_INFO, KIND_LABEL, ROUNDS, roundMeta } from '../content/rounds'
+import { introSecs, say, voiceSecs } from '../lib/speech'
+import { CARD_INFO, KIND_LABEL, MISSION_ROUND, ROUNDS, roundMeta } from '../content/rounds'
 import { DEFAULT_QUESTIONS } from '../content/questions'
 import { TEST_QUESTIONS } from '../content/testquestions'
 import { loadHost, saveHost } from './Home'
@@ -23,9 +24,27 @@ export default function HostPage() {
   return <HostInner creds={creds} />
 }
 
+/** Elke browser heeft een eigen kenmerk; zo weet het spel welk dashboard de regie heeft. */
+const directorId = (() => {
+  try { const k = 'bg_director', v = localStorage.getItem(k) || Math.random().toString(36).slice(2, 12); localStorage.setItem(k, v); return v }
+  catch { return Math.random().toString(36).slice(2, 12) }
+})()
+/** Binnen één browser voert maar één tabblad de regie. Gaat dat dicht, dan neemt het volgende het over. */
+function useOnlyTab(gid: string) {
+  const [ok, setOk] = useState(!navigator.locks)
+  useEffect(() => {
+    if (!navigator.locks) return
+    const ac = new AbortController()
+    let release = () => {}
+    navigator.locks.request('bg-regie-' + gid, { signal: ac.signal }, () => new Promise<void>(r => { release = r; setOk(true) })).catch(() => {})
+    return () => { ac.abort(); release() }
+  }, [gid])
+  return ok
+}
+
 function HostInner({ creds }: { creds: { id: string; code: string; secret: string } }) {
   const g = useGame(creds.code, { withLog: true })
-  const now = useTick(500)
+  const now = useTick(500, true)
   const [tab, setTab] = useState<Tab>('overzicht')
   const [questions, setQuestions] = useState<Question[]>([])
   const [optimistic, setOptimistic] = useState<GameState | null>(null)
@@ -33,15 +52,18 @@ function HostInner({ creds }: { creds: { id: string; code: string; secret: strin
   const [msg, setMsg] = useState<{ t: 'err' | 'ok'; m: string } | null>(null)
   const settings = settingsOf(g.game)
   useEffect(() => setSoundEnabled(false), [])
+  useAwake()
 
   const loadQ = useCallback(async () => {
     try { setQuestions(await rpc<Question[]>('bg_host_questions', { p_game: creds.id, p_secret: creds.secret })) }
     catch (e) { setMsg({ t: 'err', m: errText(e) }) }
   }, [creds])
   useEffect(() => { loadQ() }, [loadQ])
+  // vragen niet geladen (hapering bij het openen)? Blijven proberen, anders kan er niets worden nagekeken
+  useEffect(() => { if (questions.length) return; const i = setInterval(loadQ, 5000); return () => clearInterval(i) }, [questions.length, loadQ])
 
   // realtime-state wint zodra die bij is
-  useEffect(() => { setOptimistic(null) }, [g.game?.state])
+  useEffect(() => { setOptimistic(o => { const r = g.game?.state?.rev; return o && r && r < (o.rev || 0) ? o : null }) }, [g.game?.state])
   const game = g.game ? { ...g.game, state: optimistic || g.game.state } : null
 
   const host = useMemo(() => game ? new Host({
@@ -55,6 +77,17 @@ function HostInner({ creds }: { creds: { id: string; code: string; secret: strin
     finally { setBusy(false) }
   }, [g])
 
+  // ---------- wie voert de automatische regie? ----------
+  const onlyTab = useOnlyTab(creds.id)
+  const director = game?.state.director
+  const mine = onlyTab && director === directorId
+  const claimAt = useRef(0)
+  useEffect(() => {   // nog niemand: dan dit dashboard
+    if (!host || !onlyTab || director || busy || Date.now() - claimAt.current < 5000) return
+    claimAt.current = Date.now()
+    act(() => host.write({ director: directorId }))
+  }, [now, !!host, onlyTab, director]) // eslint-disable-line
+
   if (g.error && !g.game) return <div className="host" style={{ padding: 30 }}>
     <div className="err">{g.error}</div>
     <button className="btn" style={{ marginTop: 12 }} onClick={() => { saveHost(null); location.hash = '#/' }}>Terug naar start</button>
@@ -64,7 +97,7 @@ function HostInner({ creds }: { creds: { id: string; code: string; secret: strin
   const st = game.state
   const tvUrl = `${location.origin}${location.pathname}#/tv/${game.code}`
   const playUrl = `${location.origin}${location.pathname}#/play/${game.code}`
-  const P = { g, game, st, host, act, busy, settings, questions, loadQ, creds, now }
+  const P = { g, game, st, host, act, busy, settings, questions, loadQ, creds, now, mine }
 
   return (
     <div className="host">
@@ -91,7 +124,11 @@ function HostInner({ creds }: { creds: { id: string; code: string; secret: strin
       </div>
       <div className="host-body">
         {msg && <div className={msg.t === 'err' ? 'err' : 'okmsg'} onClick={() => setMsg(null)} style={{ cursor: 'pointer' }}>{msg.m}</div>}
-        {tab === 'overzicht' && <Overview {...P} />}
+        {!onlyTab ? <div className="warn">Het dashboard is al open in een ander tabblad. Dat tabblad voert de regie. Sluit je het, dan neemt dit het vanzelf over.</div>
+          : director && !mine && <div className="warn row"><span>Een ander apparaat voert de automatische regie. Is dat dicht of uit?</span>
+            <button className="btn gold" style={{ marginLeft: 'auto' }} disabled={busy} onClick={() => act(() => host.write({ director: directorId }))}>🎛 Regie hier overnemen</button></div>}
+        {/* blijft actief op andere tabbladen, zodat de automatische regie doorloopt */}
+        <div style={{ display: tab === 'overzicht' ? 'contents' : 'none' }}><Overview {...P} /></div>
         {tab === 'deelnemers' && <Players {...P} />}
         {tab === 'rondes' && <Rounds {...P} />}
         {tab === 'cadeaus' && <GiftsTab {...P} />}
@@ -106,6 +143,7 @@ type PP = {
   g: ReturnType<typeof useGame>; game: NonNullable<ReturnType<typeof useGame>['game']>; st: GameState; host: Host
   act: (fn: () => Promise<any>, ok?: string) => Promise<any>; busy: boolean; settings: Settings; questions: Question[]
   loadQ: () => Promise<void>; creds: { id: string; code: string; secret: string }; now: number
+  mine: boolean   // dit dashboard voert de automatische regie
 }
 
 const SCREEN_LABEL: Record<string, string> = {
@@ -122,6 +160,14 @@ function Overview(P: PP) {
   const round = st.round ?? null
   const items = round ? roundItems(round, questions) : []
   const online = g.players.filter(p => isOnline(p, P.now)).length
+  // na de introductie vanzelf naar ronde 1
+  const introDone = useRef(0)
+  useEffect(() => {
+    if (!P.mine || st.screen !== 'intro' || !st.intro || st.round || st.paused || busy || !settings.autoNext) return
+    if (Date.now() < st.intro + introSecs(settings.presenter) * 1000 || introDone.current === st.intro) return
+    introDone.current = st.intro
+    act(() => host.startRound(1))
+  }, [P.now]) // eslint-disable-line
   return (
     <div className="cols">
       <div style={{ display: 'grid', gap: 16 }}>
@@ -227,9 +273,11 @@ function LiveControl(P: PP & { items: Question[] }) {
   const it = st.item
   const idx = st.qIndex ?? -1
   const next = idx + 1
+  const last = next >= items.length
   const q = it ? P.questions.find(x => x.id === it.qid) : undefined
   const isCur = it && it.round === st.round
   const [rows, setRows] = useState<AnswerRow[]>([])
+  const [rowsSeq, setRowsSeq] = useState(0)   // bij welke vraag horen deze antwoorden?
   const [ovr, setOvr] = useState<Record<string, { ok: boolean }>>({})
   const [spoil, setSpoil] = useState(settings.showSpoilers)
   const [missions, setMissions] = useState<{ player_id: string; mission: any }[]>([])
@@ -241,37 +289,152 @@ function LiveControl(P: PP & { items: Question[] }) {
   useEffect(() => {
     if (!it || !isCur) return
     let stop = false
-    host.answers(it.seq).then(r => { if (!stop) setRows(r) }).catch(() => {})
+    host.answers(it.seq).then(r => { if (!stop) { setRows(r); setRowsSeq(it.seq) } }).catch(() => {})
     if (it.kind === 'mission') host.missions().then(m => { if (!stop) setMissions(m) }).catch(() => {})
     return () => { stop = true }
   }, [sig, it?.seq, it?.phase, isCur]) // eslint-disable-line
 
-  // Automatisch onthullen zodra de timer voorbij is (volgende vraag blijft handmatig)
-  const autoDone = useRef<number | null>(null)
+  // ---------- acties die ook cadeaurechten verdelen ----------
+  const award = async () => {
+    const res = host.s.item?.results || {}
+    const at = (id: string) => rows.find(r => r.player_id === id && r.slot === 'answer')?.created_at || ''
+    const correct = g.players.map(p => p.id).filter(id => res[id]?.ok).sort((a, b) => at(a).localeCompare(at(b)))
+    const gs = giftStats(g.players, g.targets, g.rights)
+    if (gs.total) await host.award(correct, Object.fromEntries(gs.stats.map(s => [s.player.id, s.earned])), gs.total, gs.issued)
+  }
+  const reveal = async () => { await host.reveal(ovr); await award() }
+  const results = async () => { if (st.round === 8) await host.awardRest(); await host.showRoundResults() }
+
+  // ---------- automatische regie ----------
+  // Iedereen klaar → klok versnelt → antwoord → na `autoNext` seconden vanzelf verder.
+  const tried = useRef<Record<string, number>>({})
+  const once = (key: string, fn: () => Promise<any>) => {   // niet dubbel; bij haperend internet na 6 s opnieuw
+    const k = `${st.seq}:${st.round}:${st.results_at || ''}:${key}`
+    if (Date.now() - (tried.current[k] || 0) < 6000) return
+    tried.current[k] = Date.now()
+    act(fn)
+  }
+  const ends = it?.ends_at ? new Date(it.ends_at).getTime() : null
+  const boardDone = it?.kind === 'board' && (!!it.board_hidden || (ends != null && P.now > ends))
+  const quiet = useRef({ sig: '', at: 0 })
+  const openRights = g.rights.filter(r => r.status === 'open').length
+  const giftAuto = settings.giftMode !== 'off'
+  // gekozen cadeau: een voor een op tv, daarna vanzelf afgevinkt
+  const showing = g.rights.filter(r => r.status === 'chosen').sort((a, b) => +new Date(a.chosen_at || 0) - +new Date(b.chosen_at || 0))[0]
+  const shownAt = useRef<Record<string, number>>({})
   useEffect(() => {
-    if (!settings.autoReveal || !it || !isCur || it.revealed || busy || st.paused || st.screen !== 'item') return
-    if (!['mc', 'open', 'music', 'wager'].includes(it.kind)) return
-    if (it.kind === 'wager' && it.phase === 'wager') return
-    if (!it.ends_at || P.now < new Date(it.ends_at).getTime() + 1500) return
-    if (autoDone.current === it.seq) return
-    autoDone.current = it.seq
-    act(() => host.reveal(ovr))
-  }, [P.now]) // eslint-disable-line
+    if (!P.mine || busy || st.paused || !settings.autoNext) return
+    if (giftAuto && showing) {
+      const t = (shownAt.current[showing.id] ??= Date.now())
+      if (Date.now() - t > 9000) { shownAt.current[showing.id] = Date.now(); act(() => host.right(showing.id, 'used', showing.recipient_id)); return }
+    }
+    if (st.screen === 'round_intro' && st.advance_at !== null && items.length) {
+      const at = st.advance_at ? new Date(st.advance_at).getTime() : 0
+      const wait = settings.presenter ? voiceSecs(say.round(st.round!)) + 3.5 : 20
+      if (P.now > at + 5000) once('planstart', () => host.write({ advance_at: new Date(P.now + wait * 1000).toISOString() }))
+      else if (P.now >= at) once('start', () => host.startItem(0))
+    }
+    // iets te pakken (of al gekozen tijdens de uitslag)? Dan eerst het cadeauscherm met uitpakpauze
+    const since = st.results_at ? new Date(st.results_at).getTime() : 0
+    const unwrap = st.screen === 'round_results' && giftAuto && since > 0 && g.rights.some(r => r.status === 'open' || (r.chosen_at && new Date(r.chosen_at).getTime() >= since))
+    if (unwrap) {
+      if (P.now - since > 12000) once('gifts', () => host.gifts())
+      return
+    }
+    // na de uitslag en de cadeaus: vanzelf door naar de volgende ronde, en na de finale naar de eindshow
+    const pause = st.screen === 'round_results' ? 14 : st.screen === 'gifts' ? settings.giftBreak : st.screen === 'end' && (st.endStep || 0) < 2 ? (st.endStep ? 12 : 6) : 0
+    if (pause && giftAuto && !openRights && !showing && st.advance_at !== null) {
+      const at = st.advance_at ? new Date(st.advance_at).getTime() : 0
+      const key = st.screen + (st.endStep || 0)
+      if (P.now > at + 5000) once('plan' + key, () => host.write({ advance_at: new Date(P.now + pause * 1000).toISOString() }))
+      else if (P.now >= at) once('go' + key, () => st.screen === 'end' ? host.endStep((st.endStep || 0) + 1) : st.round! >= 8 ? host.end() : host.startRound(host.nextRound()))
+    }
+  }, [P.now, busy]) // eslint-disable-line
+  const startIn = ['round_intro', 'round_results', 'gifts', 'end'].includes(st.screen) && st.advance_at ? Math.max(0, Math.ceil((new Date(st.advance_at).getTime() - P.now) / 1000)) : null
+
+  useEffect(() => {
+    if (!P.mine || !it || !isCur || busy || st.paused || st.screen !== 'item') return
+    const joined = g.players.filter(p => p.claimed)
+    const all = (slot: string) => rowsSeq === it.seq && joined.length > 0 && joined.every(p => rows.some(r => r.player_id === p.id && r.slot === slot))
+
+    if (it.kind === 'mission' && !it.brief && !it.revealed) {
+      const waited = P.now - new Date(it.phase_at || 0).getTime()
+      if (settings.autoReveal && (all('claim') || waited > 60000)) once('missions', () => host.settleMissions())
+      return
+    }
+    if (!it.revealed && settings.autoReveal) {
+      if (it.kind === 'wager' && it.phase === 'wager') { if (all('wager') || (ends != null && P.now > ends + 1500)) once('open', () => host.openWagerQuestion()); return }
+      if (it.kind === 'buzzer') {
+        if (it.open_at && P.now < new Date(it.open_at).getTime()) { quiet.current = { sig: '', at: 0 }; return }   // wordt nog voorgelezen
+        const turn = host.buzzOrder().find(p => !(it.out || []).includes(p.id))
+        if (settings.buzzAuto && turn) {
+          if (it.answering !== turn.id) once('ask' + turn.id, () => host.askBuzzer(turn.id))
+          else {
+            const typed = rowsSeq === it.seq && rows.some(r => r.player_id === turn.id && r.slot === 'answer')
+            if (typed) once('judge' + turn.id, async () => { const ok = host.checkBuzz(rows, turn.id); await host.judgeBuzz(turn.id, ok); if (ok) await award() })
+            else if (ends != null && P.now > ends + 1500) once('judge' + turn.id, () => host.judgeBuzz(turn.id, false))
+          }
+          return
+        }
+        const waiting = host.buzzOrder().some(p => !(it.out || []).includes(p.id))   // iemand geeft nu antwoord
+        const sig = `${it.seq}|${it.out?.length || 0}|${waiting}`
+        if (quiet.current.sig !== sig) quiet.current = { sig, at: Date.now() }
+        const allOut = joined.length > 0 && joined.every(p => it.out?.includes(p.id))
+        if (allOut || (!waiting && Date.now() - quiet.current.at > 30000)) once('reveal', async () => { await host.revealBuzzAnswer(); await award() })
+        return
+      }
+      if (['mc', 'open', 'music', 'wager', 'hints'].includes(it.kind)) {
+        const ready = it.phase === 'answer' && all('answer')
+        if (it.kind === 'hints') {
+          if (ready) once('reveal', reveal)
+          else if (it.phase === 'answer' && ends != null && P.now >= ends + 300) {
+            if ((it.hints_shown || 1) < (it.hints?.length || 0)) once('hint' + it.hints_shown, () => host.nextHint())
+            else if (P.now >= ends + 1500) once('reveal', reveal)
+          }
+          return
+        }
+        if (ends != null && P.now >= ends + (ready ? 200 : 1500)) once('reveal', reveal)
+        else if (ready && ends == null) once('reveal', reveal)
+        else if (ready && !it.fast && ends! - P.now > 2500) once('fast', () => host.fastForward())
+        return
+      }
+    }
+
+    // antwoord is getoond (of het geheugenbord is dicht): door naar het volgende onderdeel
+    if (!settings.autoNext || !(it.revealed || boardDone || it.brief)) return
+    if (it.next_at === null) return                                   // vastgehouden
+    const at = it.next_at ? new Date(it.next_at).getTime() : 0
+    if (P.now > at + 5000) { once('plan', () => host.planNext(boardDone ? 4 : it.kind === 'mission' ? 25 : settings.autoNext)); return }
+    if (P.now >= at) once('next', () => it.brief ? host.startRound(MISSION_ROUND + 1) : last ? results() : host.startItem(next))
+  }, [P.now, rows, busy]) // eslint-disable-line
+  const nextIn = it?.next_at && isCur && st.screen === 'item' ? Math.max(0, Math.ceil((new Date(it.next_at).getTime() - P.now) / 1000)) : null
 
   const auto: Record<string, ItemResult> = useMemo(() => it ? host.grade(rows) : {}, [rows, it?.seq, it?.wagers_shown]) // eslint-disable-line
   const hide = (s: ReactNode) => spoil ? s : <span className="spoiler" onClick={() => setSpoil(true)}>{s}</span>
-  const last = next >= items.length
 
   return (
     <div className="box" style={{ borderColor: '#6b5b33' }}>
       <h3>Live regie – ronde {st.round}: {roundMeta(st.round)?.name}</h3>
       <div className="row" style={{ marginBottom: 12 }}>
         {st.screen === 'round_intro' && <button className="btn gold big" disabled={busy || !items.length} onClick={() => act(() => host.startItem(0))}>▶ Start eerste onderdeel</button>}
+        {['round_results', 'gifts', 'ranking'].includes(st.screen) && (last || !it) && (st.round! < 8 && host.nextRound() <= 8
+          ? <button className="btn gold big" disabled={busy} onClick={() => act(() => host.startRound(host.nextRound()))}>{st.mission && !st.mission.done && host.nextRound() > st.mission.until ? '🕵️ Ontknoping van de saboteurs' : `▶ Start ronde ${host.nextRound()}: ${roundMeta(host.nextRound())?.name}`}</button>
+          : <button className="btn gold big" disabled={busy} onClick={() => confirm('Naar de eindstand?') && act(() => host.end())}>🏁 Naar de eindstand</button>)}
         {it && isCur && st.screen === 'item' && !last && <button className="btn gold big" disabled={busy} onClick={() => act(() => host.startItem(next))}>⏭ Volgende ({next + 1}/{items.length})</button>}
-        {it && isCur && <button className={'btn' + (last || st.screen !== 'item' ? ' gold big' : '')} disabled={busy} onClick={() => (last || confirm('De ronde is nog niet klaar. Toch de rondeuitslag tonen?')) && act(() => host.showRoundResults())}>📊 Rondeuitslag tonen</button>}
+        {it?.brief && isCur && st.screen === 'item' && <button className="btn gold big" disabled={busy} onClick={() => act(() => host.startRound(MISSION_ROUND + 1))}>▶ Door naar ronde {MISSION_ROUND + 1}</button>}
+        {it && isCur && !it.brief && <button className={'btn' + (last && st.screen === 'item' ? ' gold big' : '')} disabled={busy} onClick={() => (last || confirm('De ronde is nog niet klaar. Toch de rondeuitslag tonen?')) && act(results)}>📊 Rondeuitslag tonen</button>}
         {it && isCur && <button className="btn" disabled={busy} onClick={() => confirm('Deze vraag opnieuw starten? Ingestuurde antwoorden vervallen (punten die al zijn toegekend blijven staan).') && act(() => host.startItem(idx))}>↻ Vraag opnieuw starten</button>}
         <label className="row note" style={{ marginLeft: 'auto' }}><input type="checkbox" checked={spoil} onChange={e => setSpoil(e.target.checked)} /> antwoorden tonen</label>
       </div>
+      {startIn != null && <div className="okmsg row" style={{ marginBottom: 10 }}>
+        <span>{st.screen === 'round_intro' ? 'Ronde begint' : st.screen === 'end' ? 'Eindshow gaat verder' : st.round! >= 8 ? 'Eindstand' : 'Volgende ronde'} over <b>{startIn}</b> sec</span>
+        <button className="btn" style={{ marginLeft: 'auto' }} disabled={busy} onClick={() => act(() => host.write({ advance_at: null }))}>✋ Wacht even</button>
+      </div>}
+      {nextIn != null && <div className="okmsg row" style={{ marginBottom: 10 }}>
+        <span>{it?.brief ? 'Volgende ronde' : last ? 'Rondeuitslag' : 'Volgende vraag'} over <b>{nextIn}</b> sec</span>
+        <button className="btn" style={{ marginLeft: 'auto' }} disabled={busy} onClick={() => act(() => host.planNext(null))}>✋ Wacht even</button>
+      </div>}
+      {it?.next_at === null && isCur && st.screen === 'item' && <div className="warn" style={{ marginBottom: 10 }}>Vastgehouden. Klik op {last ? 'Rondeuitslag tonen' : 'Volgende'} om verder te gaan.</div>}
       {!items.length && <div className="warn">Deze ronde heeft nog geen vragen. Voeg ze toe in de Vragenbank.</div>}
 
       {it && isCur && (
@@ -286,7 +449,7 @@ function LiveControl(P: PP & { items: Question[] }) {
             {['mc', 'open', 'music', 'hints'].includes(it.kind) && !it.revealed && <>
               {it.phase !== 'closed' && <button className="btn" disabled={busy} onClick={() => act(() => host.closeItem())}>⏹ Antwoorden sluiten</button>}
               <button className="btn" disabled={busy} onClick={() => act(() => host.extendTimer(10))}>+10 sec</button>
-              <button className="btn gold" disabled={busy} onClick={() => act(() => host.reveal(ovr))}>✨ Onthul & ken punten toe</button>
+              <button className="btn gold" disabled={busy} onClick={() => act(reveal)}>✨ Onthul & ken punten toe</button>
             </>}
             {it.kind === 'hints' && !it.revealed && <button className="btn" disabled={busy || (it.hints_shown || 1) >= (it.hints?.length || 0)} onClick={() => act(() => host.nextHint())}>➕ Volgende hint</button>}
             {it.kind === 'music' && <button className="btn" disabled={busy} onClick={() => act(() => host.replayAudio())}>🔊 Fragment opnieuw</button>}
@@ -296,11 +459,11 @@ function LiveControl(P: PP & { items: Question[] }) {
             </>}
             {it.kind === 'wager' && it.phase !== 'wager' && !it.revealed && <>
               {it.phase !== 'closed' && <button className="btn" disabled={busy} onClick={() => act(() => host.closeItem())}>⏹ Sluiten</button>}
-              <button className="btn gold" disabled={busy} onClick={() => act(() => host.reveal(ovr))}>✨ Onthul & verwerk inzet</button>
+              <button className="btn gold" disabled={busy} onClick={() => act(reveal)}>✨ Onthul & verwerk inzet</button>
             </>}
             {it.kind === 'board' && !it.board_hidden && <button className="btn gold" disabled={busy} onClick={() => act(() => host.hideBoard())}>🙈 Bord verbergen</button>}
-            {it.kind === 'buzzer' && !it.revealed && <button className="btn" disabled={busy} onClick={() => act(() => host.revealBuzzAnswer())}>Antwoord tonen (niemand goed)</button>}
-            {it.kind === 'mission' && !it.revealed && <button className="btn gold" disabled={busy} onClick={() => confirm('Alle geheime opdrachten op tv onthullen?') && act(() => host.revealMissions())}>🕵️ Onthul opdrachten op tv</button>}
+            {it.kind === 'buzzer' && !it.revealed && <button className="btn" disabled={busy} onClick={() => act(async () => { await host.revealBuzzAnswer(); await award() })}>Antwoord tonen (niemand goed)</button>}
+            {it.kind === 'mission' && !it.brief && !it.revealed && <button className="btn gold" disabled={busy} onClick={() => confirm('Alle geheime opdrachten op tv onthullen?') && act(() => host.settleMissions())}>🕵️ Onthul opdrachten op tv</button>}
           </div>
 
           {/* overzicht per speler */}
@@ -316,7 +479,7 @@ function LiveControl(P: PP & { items: Question[] }) {
                 return (
                   <tr key={p.id}>
                     <td style={{ width: 150 }}><img className="mini" src={BONDS[p.bond].logo} /> {p.name}</td>
-                    {it.kind === 'buzzer' ? <BuzzCell P={P} p={p} /> :
+                    {it.kind === 'buzzer' ? <BuzzCell P={P} p={p} award={award} /> :
                      it.kind === 'mission' ? <MissionCell P={P} p={p} m={missions.find(m => m.player_id === p.id)?.mission} claimed={!!claim} hide={hide} /> :
                      it.kind === 'board' ? <td className="note">kijkt naar het bord</td> : <>
                       <td>{it.kind === 'wager' && <span className="pill">inzet {w ? hide(w.payload.amount) : '–'}</span>} {a ? hide(au?.text ?? JSON.stringify(a.payload)) : <span className="note">nog geen antwoord</span>}</td>
@@ -350,7 +513,7 @@ function LiveControl(P: PP & { items: Question[] }) {
   )
 }
 
-function BuzzCell({ P, p }: { P: PP; p: Player }) {
+function BuzzCell({ P, p, award }: { P: PP; p: Player; award: () => Promise<void> }) {
   const it = P.st.item!
   const order = P.host.buzzOrder()
   const pos = order.findIndex(x => x.id === p.id)
@@ -360,7 +523,7 @@ function BuzzCell({ P, p }: { P: PP; p: Player }) {
   return <>
     <td>{pos >= 0 ? <b>{pos + 1}e gedrukt</b> : <span className="note">–</span>} {out && <span className="pill">fout</span>} {res?.ok && <span className="pill">✅ +{res.pts}</span>}</td>
     <td style={{ width: 200 }}>{!it.revealed && active?.id === p.id && <span className="row">
-      <button className="btn green" disabled={P.busy} onClick={() => P.act(() => P.host.judgeBuzz(p.id, true))}>✓ Goed</button>
+      <button className="btn green" disabled={P.busy} onClick={() => P.act(async () => { await P.host.judgeBuzz(p.id, true); await award() })}>✓ Goed</button>
       <button className="btn red" disabled={P.busy} onClick={() => P.act(() => P.host.judgeBuzz(p.id, false))}>✗ Fout</button>
     </span>}</td>
   </>
@@ -371,8 +534,8 @@ function MissionCell({ P, p, m, claimed, hide }: { P: PP; p: Player; m: any; cla
   const res = it.results?.[p.id]
   const pts = m?.points ?? it.points
   return <>
-    <td>{m && m.seq === it.seq ? hide(m.text) : <span className="note">geen opdracht</span>} {claimed && <span className="pill">🙋 meldt: gelukt</span>}</td>
-    <td style={{ width: 210 }}>{res ? <span>{res.ok ? `✅ +${res.pts}` : '❌ afgekeurd'}</span> : <span className="row">
+    <td>{m && m.seq === P.st.mission?.seq ? hide(m.text) : <span className="note">geen opdracht</span>} {claimed && <span className="pill">🙋 heeft gemeld</span>}</td>
+    <td style={{ width: 210 }}>{it.brief ? <span className="note">loopt</span> : res ? <span>{res.ok ? `✅ +${res.pts}` : '❌ afgekeurd'}</span> : <span className="row">
       <button className="btn green" disabled={P.busy} onClick={() => P.act(() => P.host.judgeMission(p.id, true, pts))}>✓ Geldig</button>
       <button className="btn red" disabled={P.busy} onClick={() => P.act(() => P.host.judgeMission(p.id, false, pts))}>✗</button>
     </span>}</td>
@@ -388,14 +551,15 @@ function RoundRights(P: PP) {
   const [n, setN] = useState<Record<string, number>>({})
   useEffect(() => {
     const d: Record<string, number> = {}
-    order.forEach((p, i) => { d[p.id] = settings.giftDefaults[i] ?? 0 })
+    order.forEach((p, i) => { d[p.id] = settings.giftMode === 'off' ? settings.giftDefaults[i] ?? 0 : 0 })
     setN(d)
   }, [round, g.log.length]) // eslint-disable-line
   const roundsLeft = 8 - round
   const planned = Object.values(n).reduce((a, b) => a + b, 0)
   return (
     <div className="box" style={{ borderColor: '#c9b37a' }}>
-      <h3>Cadeaurechten voor ronde {round}</h3>
+      <h3>{settings.giftMode === 'off' ? 'Cadeaurechten' : 'Extra cadeaurechten (mag)'} voor ronde {round}</h3>
+      {settings.giftMode !== 'off' && <p className="note">De rechten voor goede antwoorden zijn al automatisch gegeven. Hier kun je eventueel een extraatje uitdelen.</p>}
       <table className="tbl"><tbody>
         {order.map((p, i) => {
           const max = maxGrantable(p.id, gs)
@@ -617,17 +781,28 @@ function SettingsTab(P: PP & { tvUrl: string; playUrl: string }) {
         <div className="note">Tv-scherm: <code>{P.tvUrl}</code></div>
         <div className="note">Meedoen: <code>{P.playUrl}</code></div>
         <h3 style={{ marginTop: 10 }}>Timers</h3>
-        {T('mc', 'Meerkeuzevraag')}{T('open', 'Open vraag')}{T('music', 'Muziekvraag')}{T('board', 'Geheugenbord')}{T('hints', 'Wie ben ik (0 = geen)')}
+        {T('mc', 'Meerkeuzevraag')}{T('open', 'Open vraag')}{T('music', 'Muziekvraag')}{T('wager', 'Inzetten (te laat = laagste inzet)')}{T('board', 'Geheugenbord')}{T('hints', 'Wie ben ik: nieuwe hint na (0 = zelf klikken)')}
         <h3 style={{ marginTop: 10 }}>Punten</h3>
         <label className="row">Bonus muziek (artiest + titel goed) <input className="hin num" type="number" value={s.musicBonus} onChange={e => setS({ ...s, musicBonus: +e.target.value })} /></label>
         <label className="row">Strafpunten bij fout buzzen <input className="hin num" type="number" min={0} value={s.buzzerPenalty} onChange={e => setS({ ...s, buzzerPenalty: +e.target.value })} /></label>
         <label className="row"><input type="checkbox" checked={s.hintPoints} onChange={e => setS({ ...s, hintPoints: e.target.checked })} /> Wie ben ik: meer punten bij minder hints</label>
+        <label className="row">Cadeaurecht bij een goed antwoord
+          <select className="hin" value={s.giftMode} onChange={e => setS({ ...s, giftMode: e.target.value as Settings['giftMode'] })}>
+            <option value="spread">automatisch, verdeeld over de hele avond</option>
+            <option value="all">automatisch, bij elk goed antwoord tot ze op zijn</option>
+            <option value="off">uit, per ronde zelf uitdelen</option>
+          </select></label>
+        <label className="row">Geheime opdrachten (ronde {MISSION_ROUND}) lopen door t/m ronde <input className="hin num" type="number" min={MISSION_ROUND} max={7} value={s.missionUntil} onChange={e => setS({ ...s, missionUntil: Math.min(7, Math.max(MISSION_ROUND, +e.target.value)) })} /></label>
         <label className="row">Standaard cadeaurechten per ronde (1e/2e/3e/4e)
           {[0, 1, 2, 3].map(i => <input key={i} className="hin num" type="number" min={0} value={s.giftDefaults[i] ?? 0} onChange={e => { const d = [...s.giftDefaults]; d[i] = +e.target.value; setS({ ...s, giftDefaults: d }) }} />)}
         </label>
         <h3 style={{ marginTop: 10 }}>Weergave</h3>
         <label className="row"><input type="checkbox" checked={s.sound} onChange={e => setS({ ...s, sound: e.target.checked })} /> Geluidseffecten op tv</label>
-        <label className="row"><input type="checkbox" checked={s.autoReveal} onChange={e => setS({ ...s, autoReveal: e.target.checked })} /> Antwoord automatisch onthullen als de timer afloopt</label>
+        <label className="row"><input type="checkbox" checked={s.autoReveal} onChange={e => setS({ ...s, autoReveal: e.target.checked })} /> Antwoord automatisch tonen als iedereen klaar is of de timer afloopt</label>
+        <label className="row"><input type="checkbox" checked={s.presenter} onChange={e => setS({ ...s, presenter: e.target.checked })} /> Presentator leest de vragen voor; daarna gaan alle telefoons tegelijk open</label>
+        <label className="row"><input type="checkbox" checked={s.buzzAuto} onChange={e => setS({ ...s, buzzAuto: e.target.checked })} /> Buzzer: de snelste typt zijn antwoord en het wordt vanzelf nagekeken</label>
+        <label className="row">Pauze om cadeaus uit te pakken <input className="hin num" type="number" min={5} value={s.giftBreak} onChange={e => setS({ ...s, giftBreak: Math.max(5, +e.target.value) })} /> sec</label>
+        <label className="row">Automatisch naar de volgende vraag na <input className="hin num" type="number" min={0} value={s.autoNext} onChange={e => setS({ ...s, autoNext: Math.max(0, +e.target.value) })} /> sec (0 = zelf klikken)</label>
         <label className="row"><input type="checkbox" checked={s.showSpoilers} onChange={e => setS({ ...s, showSpoilers: e.target.checked })} /> Antwoorden standaard zichtbaar in het dashboard</label>
         <div className="row"><button className="btn gold" disabled={busy} onClick={() => save(s, title)}>Opslaan</button></div>
       </div>
@@ -673,7 +848,7 @@ function Bank(P: PP) {
       act(async () => { await rpc('bg_host_import_questions', { p_game: creds.id, p_secret: creds.secret, p_items: items, p_replace: true }); await loadQ() }, 'Geïmporteerd')
     }).catch(e => alert('Importeren mislukt: ' + e.message))
   }
-  const blank = (): Question => ({ round_no: round, sort: (list[list.length - 1]?.sort ?? 0) + 1, kind: round === 5 ? 'mission' : round === 4 ? 'buzzer' : round === 3 ? 'music' : round === 6 ? 'hints' : round === 7 ? 'wager' : 'mc', category: '', difficulty: 2, points: 1, body: { text: '', options: ['', '', '', ''] }, answer: { correct: 0 } })
+  const blank = (): Question => ({ round_no: round, sort: (list[list.length - 1]?.sort ?? 0) + 1, kind: round === 3 ? 'mission' : round === 5 ? 'buzzer' : round === 4 ? 'music' : round === 6 ? 'hints' : round === 7 ? 'wager' : 'mc', category: '', difficulty: 2, points: 1, body: { text: '', options: ['', '', '', ''] }, answer: { correct: 0 } })
 
   return (
     <div className="cols">

@@ -369,3 +369,6 @@ input, select, textarea { font-family: inherit; }
 .desk.hero .who img { filter: drop-shadow(0 0 14px var(--bond)) drop-shadow(0 0 34px var(--bond)); }
 .desk.hero .display { border-color: var(--bond); box-shadow: inset 0 0 18px #000, 0 0 26px var(--bond); }
 .desk.hero .base { box-shadow: 0 0 0 4px var(--bond), 0 0 40px var(--bond); }
+.next-up { position: absolute; right: 80px; top: 60px; z-index: 5; padding: 12px 28px; font-size: 30px; font-variant-numeric: tabular-nums; }
+.listening { position: absolute; left: 80px; bottom: 60px; display: flex; align-items: center; gap: 22px; padding: 16px 32px; font-size: 34px; }
+.buzz-clock { position: absolute; right: 100px; top: 178px; width: 120px; height: 120px; border-radius: 50%; border: 8px solid #cdae6a; background: rgba(0,0,0,.8); display: flex; align-items: center; justify-content: center; font-size: 56px; font-variant-numeric: tabular-nums; z-index: 4; }

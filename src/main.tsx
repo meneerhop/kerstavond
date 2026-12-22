@@ -9,6 +9,18 @@ import PlayPage from './pages/Play'
 import { useCssAssets } from './components/common'
 import { configured } from './lib/supabase'
 
+/** Gaat er onverwacht iets mis in beeld, dan herstelt het scherm zichzelf in plaats van wit te blijven. */
+class Herstel extends React.Component<{ children: React.ReactNode }, { fout: boolean }> {
+  state = { fout: false }
+  static getDerivedStateFromError() { return { fout: true } }
+  componentDidCatch(e: unknown) { console.error(e); setTimeout(() => location.reload(), 3000) }
+  render() {
+    return this.state.fout
+      ? <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#000', color: '#f1e1a8', fontSize: 28, textAlign: 'center', padding: 24 }}>Momentje, dit scherm herstelt zichzelf…</div>
+      : this.props.children
+  }
+}
+
 function App() {
   useCssAssets()
   if (!configured) return (
@@ -31,4 +43,4 @@ function App() {
   )
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(<App />)
+ReactDOM.createRoot(document.getElementById('root')!).render(<Herstel><App /></Herstel>)

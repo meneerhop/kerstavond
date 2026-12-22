@@ -50,9 +50,10 @@ npm run dev               # opent op http://localhost:5173 (ook bereikbaar vanaf
 4. De tv toont de **QR-code**. Iedereen scant hem en kiest zijn of haar bondje. Mitchell gebruikt **📱 Mijn controller** of scant zelf ook.
 5. Bovenin het dashboard zie je wie verbonden is (groen) en wie al geantwoord heeft (geel).
 6. **Overzicht & regie → 🎬 Start introductie**: het filmpje van de leider, de titel, de vier bondjes en het rankingbord.
-7. Kies een **spelronde** → **Start eerste onderdeel** → **Onthul** → **Volgende** → … → **Rondeuitslag tonen**.
-8. Bij de rondeuitslag staat het blok **Cadeaurechten** met standaard 2/1/1/0 (aanpasbaar). Klik **Ken rechten toe**. Op de telefoons verschijnt "Je mag een cadeau pakken". Kiest iemand een ontvanger, dan volgt op tv het **cadeaumoment**. Na het uitpakken klik je **✓ Uitgepakt**.
-9. Na de finale: **🏁 Eindstand** en daarna twee keer **Volgende stap eindshow** (ranking → winnaar met confetti).
+7. **Daarna loopt alles vanzelf**: presentator → antwoorden → uitslag → volgende vraag → rondeuitslag → cadeaus → volgende ronde → eindshow. Laat het dashboard open staan op **één** laptop (het mag achter een ander venster).
+8. Een goed antwoord kan een **cadeaurecht** opleveren (verdeeld over de avond). De rechten worden gespaard; na de ronde kiest ieder op de telefoon voor wie hij een cadeau pakt. Het spel wacht tot alle rechten gebruikt zijn en geeft dan een uitpakpauze.
+9. Telefoons, tv en laptop blijven vanzelf aan zolang de pagina open en in beeld is. Zet voor de zekerheid de energiebesparing van de laptop uit en sluit de lader aan.
+10. Ingrijpen kan altijd: **✋ Wacht even**, **⏸ Pauze**, **⏭ Volgende**, of punten corrigeren bij **Deelnemers**. Tijden en automatische functies staan bij **Instellingen**.
 
 **Speel je zelf mee?** Het dashboard verbergt standaard de antwoorden (ze zijn wazig, en je klikt erop om ze te tonen). Laat bij twijfel iemand anders meekijken bij het "wissel"-knopje voor goed/fout.
 
@@ -64,14 +65,14 @@ npm run dev               # opent op http://localhost:5173 (ook bereikbaar vanaf
 |---|---|---|
 | 1 | De Allesweter | 15 meerkeuzevragen, automatisch nagekeken |
 | 2 | Het Geheugen | Bord met 20 voorwerpen (30 s), daarna 8 vragen op de telefoon |
-| 3 | Raad de hit | Fragment op tv; artiest + titel invullen (beide goed = bonus). **Zet je eigen mp3's in `public/media/muziek/01.mp3` t/m `10.mp3`** |
-| 4 | De Snelste | Grote buzzer; wie het eerst drukt mag antwoorden; jij beoordeelt goed/fout, en bij fout gaat de beurt door |
-| 5 | De Saboteur | Iedereen krijgt een andere geheime opdracht op de eigen telefoon; jij keurt goed; daarna onthul je alles op tv |
+| 3 | De Saboteur | Iedereen krijgt een andere geheime opdracht op de telefoon. Die loopt door t/m ronde 7; vlak voor de finale volgt de ontknoping |
+| 4 | Raad de hit | Fragment op tv; artiest + titel invullen (beide goed = bonus). **Zet je eigen mp3's in `public/media/muziek/01.mp3` t/m `10.mp3`** |
+| 5 | De Snelste | Grote buzzer; de snelste typt zijn antwoord (15 s) en het wordt vanzelf nagekeken; bij fout gaat de beurt door |
 | 6 | Wie ben ik? | Hint voor hint; eerder goed = meer punten (5-4-3-2-1); één poging |
-| 7 | Alles of niets | Eerst inzet (1/2/3/5), pas zichtbaar als jij de vraag opent; goed = winst, fout = verlies |
+| 7 | Alles of niets | Eerst inzet (1/2/3/5, 25 s; te laat = laagste inzet), pas zichtbaar als iedereen heeft ingezet; goed = winst, fout = verlies |
 | 8 | De grote finale | Moeilijke vragen, buzzers, open vraag en een laatste inzet |
 
-Open antwoorden worden slim nagekeken (hoofdletters, accenten, lidwoorden en kleine typfouten tellen niet). Jij kunt per speler altijd **wissel** klikken voordat je onthult.
+Open antwoorden worden slim nagekeken (hoofdletters, accenten, lidwoorden en kleine typfouten tellen niet). Wie iets heeft getypt maar vergeet in te sturen, stuurt vanzelf in als de tijd om is. Jij kunt per speler altijd **wissel** klikken voordat je onthult.
 
 ## 4. Speciale kaarten
 Geef ze bij **Deelnemers**. De speler speelt ze zelf via de tab *Kaarten* op de telefoon, en de tv toont een melding.
@@ -98,10 +99,11 @@ Geef ze bij **Deelnemers**. De speler speelt ze zelf via de tab *Kaarten* op de 
 | Telefoon kwijt de verbinding / browser dicht | Gewoon opnieuw de link of QR openen: de telefoon koppelt automatisch terug, de voortgang blijft. |
 | Nieuwe telefoon nodig | Deelnemers → **Loskoppelen**, daarna opnieuw het bondje kiezen. Score blijft. |
 | Tv-pagina per ongeluk herladen | Opnieuw op *Start tv-scherm* klikken. De stand komt terug. |
-| Dashboard op een ander apparaat | Startpagina → *Sessie herstellen* met spelcode + herstelcode (staat bij Instellingen). |
+| Dashboard op een ander apparaat | Startpagina → *Sessie herstellen* met spelcode + herstelcode (staat bij Instellingen). Klik daarna op **🎛 Regie hier overnemen**. Er is altijd maar één dashboard dat de regie voert, dus punten tellen niet dubbel. |
+| Wifi hapert even | Niets doen. Antwoorden, punten en de spelstand worden vanzelf opnieuw verstuurd. |
 | Verkeerde punten | Deelnemers → score aanpassen of +/- knoppen. Alles staat in het puntenlogboek. |
 | Vraag opnieuw | **↻ Vraag opnieuw starten** (antwoorden vervallen) of **↩ Vraag opnieuw tonen**. |
-| Gelijke stand | Deelnemers → *Gelijkspel-volgorde* (lager = hoger), of stel een beslissingsvraag. |
+| Gelijke stand | Gaat vanzelf: wie de meeste goede antwoorden heeft, wint. Zelf bepalen kan vooraf bij Deelnemers → *Gelijkspel-volgorde* (lager = hoger). |
 | Pauze | Knop **⏸ Pauze** bovenin: tv en telefoons pauzeren, en de timer loopt daarna verder. |
 
 ## 7. Volgend jaar opnieuw
@@ -116,9 +118,12 @@ supabase/schema.sql        database, beveiliging en spelregels (draai in Supabas
 src/pages/Tv.tsx           alle tv-schermen
 src/pages/Host.tsx         quizmasterdashboard (6 tabbladen)
 src/pages/Play.tsx         telefooncontroller
+src/lib/speech.ts          presentator: teksten en voorleestijden (opnames in public/media/stem)
+src/lib/preload.ts         tv haalt video, stem en muziek vooraf binnen
 src/lib/engine.ts          spelverloop: vragen starten, nakijken, punten, buzzer, opdrachten
 src/lib/sound.ts           geluidseffecten (live gegenereerd, geen bestanden nodig)
 src/content/               vragenbank, rondes, kaarten
 public/assets/             jouw logo's, foto's, bakstenen muur, rankingkaders, leidervideo
 public/media/muziek/       hier komen je muziekfragmenten
+testtools/                 automatisch testen op je eigen computer (zie LEES-EERST.txt)
 ```

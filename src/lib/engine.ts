@@ -1,7 +1,9 @@
-import { rpc } from './supabase'
+import { isNetworkError, retry, rpc, sb, sleep } from './supabase'
 import { matches } from './grading'
 import { serverNow } from './useGame'
-import { ranked } from './bonds'
+import { MISSION_ROUND } from '../content/rounds'
+import { say, voiceSecs } from './speech'
+import { byBondOrder, ranked } from './bonds'
 import type { Game, GameState, ItemResult, LiveItem, Player, Question, ScoreLog, Settings } from './types'
 
 export interface HostCtx {
@@ -30,14 +32,16 @@ export function roundItems(round: number, qs: Question[]): Question[] {
 const iso = (ms: number) => new Date(ms).toISOString()
 
 export class Host {
-  constructor(private c: HostCtx, private onState: (s: GameState) => void) {}
+  constructor(private c: HostCtx, private onState: (s: GameState | null) => void) {}
   get s(): GameState { return this.c.game.state }
 
   async write(patch: Partial<GameState>, status?: Game['status']) {
-    const next: GameState = { ...this.s, ...patch }
+    const next: GameState = { ...this.s, ...(patch.screen ? { advance_at: undefined } : {}), ...patch, rev: Math.max(serverNow(), (this.s.rev || 0) + 1) }
+    const before = this.c.game
     this.c.game = { ...this.c.game, state: next }
     this.onState(next)
-    await rpc('bg_host_set_state', { p_game: this.c.gid, p_secret: this.c.secret, p_state: next, p_status: status ?? null })
+    try { await retry(() => rpc('bg_host_set_state', { p_game: this.c.gid, p_secret: this.c.secret, p_state: next, p_status: status ?? null })) }
+    catch (e) { this.c.game = before; this.onState(null); throw e }   // niet gelukt: terug, zodat de regie het opnieuw probeert
   }
   async patchItem(patch: Partial<LiveItem>) {
     if (!this.s.item) return
@@ -49,19 +53,51 @@ export class Host {
   intro() { return this.write({ screen: 'intro', intro: Date.now() }, 'live') }
   ranking() { return this.write({ screen: 'ranking' }) }
   gifts() { return this.write({ screen: 'gifts' }) }
-  showItem() { return this.write({ screen: 'item' }) }
+  showItem() {
+    const it = this.s.item
+    return this.write({ screen: 'item', item: it?.next_at ? { ...it, next_at: undefined } : it })
+  }
+
+  // ---------- presentator ----------
+  /** Voorleestijd in sec, met een kleine marge zodat elk scherm de vraag op tijd binnen heeft. */
+  private lead(text: string) { return this.c.settings.presenter && text ? voiceSecs(text) + 1 : 0 }
+  /** Voorlezen, en daarna pas voor iedereen tegelijk open. */
+  private reading(text: string, secs: number): Partial<LiveItem> {
+    const now = serverNow(), lead = this.lead(text), open = now + lead * 1000
+    return { speak: { at: now, text }, open_at: lead ? iso(open) : null, phase_at: iso(open), ends_at: secs ? iso(open + secs * 1000) : null }
+  }
+
+  // ---------- automatische regie ----------
+  /** Iedereen heeft geantwoord: laat de klok in 2 seconden naar 0 razen. */
+  async fastForward() {
+    const it = this.s.item; if (!it?.ends_at || it.revealed || it.fast) return
+    const now = serverNow()
+    const left = (new Date(it.ends_at).getTime() - now) / 1000
+    await this.patchItem({ fast: { at: iso(now), left }, ends_at: iso(now + 2000) })
+  }
+  /** Tijdstip van het volgende onderdeel vastleggen, of vasthouden (null). */
+  async planNext(sec: number | null) { await this.patchItem({ next_at: sec == null ? null : iso(serverNow() + sec * 1000) }) }
 
   async pause(on: boolean) {
     const it = this.s.item
     let item = it
-    if (it && on && it.ends_at) item = { ...it, remaining: Math.max(0, new Date(it.ends_at).getTime() - serverNow()), ends_at: null }
-    if (it && !on && it.remaining != null) item = { ...it, ends_at: iso(serverNow() + it.remaining), remaining: null }
-    await this.write({ paused: on, item }, on ? 'paused' : 'live')
+    if (it && on) {
+      const reread = !it.revealed && !!it.open_at && new Date(it.open_at).getTime() > serverNow()
+      item = { ...it, fast: null, next_at: it.next_at ? undefined : it.next_at, reread,
+        remaining: it.ends_at && !reread ? Math.max(0, new Date(it.ends_at).getTime() - serverNow()) : null, ends_at: null }
+    }
+    if (it && !on) {
+      if (it.reread) item = { ...it, reread: false, ...this.reading(it.speak?.text || '', it.duration || 0) }
+      else if (it.remaining != null) item = { ...it, ends_at: iso(serverNow() + it.remaining), remaining: null }
+    }
+    await this.write({ paused: on, item, advance_at: on && this.s.advance_at ? undefined : this.s.advance_at }, on ? 'paused' : 'live')
   }
 
   // ---------- rondes ----------
   startRound(n: number) {
-    return this.write({ screen: 'round_intro', round: n, qIndex: -1, item: null }, 'live')
+    const m = this.s.mission
+    if (m && !m.done && n !== MISSION_ROUND && n > m.until) return this.startMissionReveal()   // eerst de saboteurs ontmaskeren
+    return this.write({ screen: 'round_intro', round: n, qIndex: -1, item: null, advance_at: undefined }, 'live')
   }
 
   timerFor(q: Question): number {
@@ -76,6 +112,12 @@ export class Host {
       case 'hints': return t.hints
       default: return 0
     }
+  }
+
+  /** Ronde die nu logisch volgt (na de ontknoping van de saboteurs dus niet weer ronde 4). */
+  nextRound(): number {
+    const m = this.s.mission, r = this.s.round ?? 0
+    return r === MISSION_ROUND && m?.done ? Math.max(r + 1, m.until + 1) : r + 1
   }
 
   async startItem(index: number) {
@@ -93,18 +135,21 @@ export class Host {
       revealed: false, results: {},
     }
     let item: LiveItem = base
+    const text = say.question({ kind: q.kind, text: q.body.text })
     switch (q.kind) {
-      case 'mc': item = { ...base, options: q.body.options, ends_at: secs ? iso(now + secs * 1000) : null }; break
-      case 'open': item = { ...base, ends_at: secs ? iso(now + secs * 1000) : null }; break
-      case 'music': item = { ...base, audio: q.body.audio, play: Date.now(), ends_at: secs ? iso(now + secs * 1000) : null }; break
-      case 'hints': item = { ...base, hints: q.body.hints || [], hints_shown: 1, ends_at: null }; break
-      case 'buzzer': item = { ...base, phase: 'buzz', out: [] }; break
-      case 'wager': item = { ...base, phase: 'wager', options: q.body.options, wagers: q.body.wagers || [1, 2, 3, 5], duration: this.c.settings.timers.mc }; break
-      case 'board': item = { ...base, phase: 'closed', board: q.body.board, ends_at: iso(now + (secs || 30) * 1000), board_hidden: false }; break
+      case 'mc': item = { ...base, options: q.body.options, ...this.reading(text, secs) }; break
+      case 'open': item = { ...base, ...this.reading(text, secs) }; break
+      case 'music': item = { ...base, audio: q.body.audio, play: Date.now(), ...this.reading(text, secs) }; break
+      case 'hints': item = { ...base, hints: q.body.hints || [], hints_shown: 1, ...this.reading(say.hint(q.body.hints, 1), secs) }; break
+      case 'buzzer': item = { ...base, phase: 'buzz', out: [], ...this.reading(text, 0) }; break
+      case 'wager': item = { ...base, phase: 'wager', options: q.body.options, wagers: q.body.wagers || [1, 2, 3, 5], duration: this.c.settings.timers.wager,
+        speak: { at: now, text: say.wager(q.category) }, ends_at: this.c.settings.timers.wager ? iso(now + (this.lead(say.wager(q.category)) + this.c.settings.timers.wager) * 1000) : null }; break
+      case 'board': item = { ...base, phase: 'closed', board: q.body.board, ...this.reading(text, secs || 30), board_hidden: false }; break
       case 'mission': {
         await rpc('bg_host_assign_missions', { p_game: this.c.gid, p_secret: this.c.secret, p_seq: seq })
-        item = { ...base, phase: 'claim', text: 'De saboteurs zijn actief…' }
-        break
+        item = { ...base, phase: 'closed', brief: true, speak: { at: now, text: say.missionBrief }, text: 'De saboteurs zijn actief…' }
+        await this.write({ screen: 'item', seq, qIndex: index, item, mission: { seq, until: this.c.settings.missionUntil } })
+        return
       }
     }
     await this.write({ screen: 'item', seq, qIndex: index, item })
@@ -117,11 +162,13 @@ export class Host {
   async extendTimer(sec: number) {
     const it = this.s.item; if (!it) return
     const base = it.ends_at ? new Date(it.ends_at).getTime() : serverNow()
-    await this.patchItem({ ends_at: iso(Math.max(base, serverNow()) + sec * 1000), phase: it.phase === 'closed' && it.kind !== 'board' ? (it.kind === 'buzzer' ? 'buzz' : 'answer') : it.phase })
+    await this.patchItem({ fast: null, ends_at: iso(Math.max(base, serverNow()) + sec * 1000), phase: it.phase === 'closed' && it.kind !== 'board' ? (it.kind === 'buzzer' ? 'buzz' : 'answer') : it.phase })
   }
   async nextHint() {
     const it = this.s.item; if (!it || !it.hints) return
-    await this.patchItem({ hints_shown: Math.min((it.hints_shown || 1) + 1, it.hints.length) })
+    const secs = it.phase === 'answer' ? it.duration : 0
+    const n = Math.min((it.hints_shown || 1) + 1, it.hints.length), text = say.hint(it.hints, n)
+    await this.patchItem({ hints_shown: n, speak: { at: serverNow(), text }, ends_at: secs ? iso(serverNow() + (this.lead(text) + secs) * 1000) : null })
   }
   async replayAudio() { await this.patchItem({ play: Date.now() }) }
   async hideBoard() { await this.patchItem({ board_hidden: true, ends_at: null }) }
@@ -129,7 +176,7 @@ export class Host {
   async answers(seq?: number): Promise<AnswerRow[]> {
     const s = seq ?? this.s.item?.seq
     if (!s) return []
-    return rpc<AnswerRow[]>('bg_host_answers', { p_game: this.c.gid, p_secret: this.c.secret, p_seq: s })
+    return retry(() => rpc<AnswerRow[]>('bg_host_answers', { p_game: this.c.gid, p_secret: this.c.secret, p_seq: s }))
   }
 
   async openWagerQuestion() {
@@ -137,9 +184,9 @@ export class Host {
     const rows = await this.answers()
     const shown: Record<string, number> = {}
     for (const r of rows) if (r.slot === 'wager') shown[r.player_id] = Number(r.payload?.amount) || 0
-    const now = serverNow()
-    const secs = it.duration || this.c.settings.timers.mc
-    await this.patchItem({ wagers_shown: shown, phase: 'answer', phase_at: iso(now), ends_at: iso(now + secs * 1000) })
+    for (const p of this.c.players) if (p.claimed && !shown[p.id]) shown[p.id] = Math.min(...(it.wagers || [1]))   // te laat: laagste inzet
+    const secs = this.c.questions.find(x => x.id === it.qid)?.body.seconds || this.c.settings.timers.mc
+    await this.patchItem({ wagers_shown: shown, phase: 'answer', fast: null, duration: secs, ...this.reading(say.question(it), secs) })
   }
 
   /** Automatisch oordeel per speler (voor het overzicht van de quizmaster). */
@@ -210,12 +257,12 @@ export class Host {
     }
     // eerst de tv laten onthullen, dan punten verwerken
     await this.patchItem({
-      revealed: true, phase: 'closed', ends_at: null, results: res,
+      revealed: true, phase: 'closed', ends_at: null, fast: null, results: res,
       correct_text: q.answer.display ?? (q.body.options && q.answer.correct != null ? q.body.options[q.answer.correct] : ''),
       correct_index: q.answer.correct,
     })
     for (const [pid, r] of Object.entries(res)) {
-      if (r.pts) await this.score(pid, r.pts, `R${it.round} vraag ${it.index + 1}`, q.kind !== 'wager')
+      if (r.pts) await this.scoreOnce(pid, r.pts, `R${it.round} vraag ${it.index + 1} #${it.seq}`, q.kind !== 'wager')
     }
     if (q.kind === 'wager') {
       for (const p of this.c.players) if (p.mods.allin && (res[p.id]?.wager ?? 0) >= 10) {
@@ -232,24 +279,53 @@ export class Host {
     })
   }
 
+  /**
+   * Punten voor een vraag, precies één keer. Bij slechte wifi kan een verzoek verloren gaan of juist dubbel
+   * aankomen (browsers sturen soms zelf opnieuw). Het logboek beslist: ontbreekt de regel, dan alsnog toekennen;
+   * staat hij er dubbel in, dan wordt het verschil meteen rechtgezet.
+   */
+  private async scoreOnce(pid: string, delta: number, reason: string, applyMods = true) {
+    const fix = `${reason} (correctie)`
+    for (let i = 0; i < 6; i++) {
+      const rows = await retry(async () => {
+        const { data, error } = await sb.from('bg_score_log').select('delta,reason').eq('game_id', this.c.gid).eq('player_id', pid).order('id')
+        if (error) throw new Error(error.message)
+        return (data as { delta: number; reason: string }[]).filter(r => r.reason === reason || r.reason === fix)
+      }, 6)
+      const first = rows.find(r => r.reason === reason)
+      const over = first ? rows.reduce((a, r) => a + r.delta, 0) - first.delta : 0
+      if (first && !over) return
+      try { await (first ? this.score(pid, -over, fix, false) : this.score(pid, delta, reason, applyMods)) }
+      catch (e) { if (!isNetworkError(e)) throw e; await sleep(400) }   // misschien wel aangekomen: opnieuw kijken
+    }
+  }
+
   // ---------- buzzer ----------
   buzzOrder(): Player[] {
     const it = this.s.item; if (!it) return []
     return this.c.players.filter(p => p.buzz_seq === it.seq && p.buzz_at)
       .sort((a, b) => new Date(a.buzz_at!).getTime() - new Date(b.buzz_at!).getTime())
   }
+  /** De snelste typt zijn antwoord op de telefoon. */
+  async askBuzzer(pid: string) {
+    await this.patchItem({ phase: 'answer', answering: pid, duration: 15, ends_at: iso(serverNow() + 15000) })
+  }
+  checkBuzz(rows: AnswerRow[], pid: string): boolean {
+    const q = this.c.questions.find(x => x.id === this.s.item?.qid)
+    return matches(rows.find(r => r.player_id === pid && r.slot === 'answer')?.payload?.text, q?.answer.accept)
+  }
   async judgeBuzz(pid: string, ok: boolean) {
     const it = this.s.item; if (!it || it.revealed) return
     const q = this.c.questions.find(x => x.id === it.qid)
     if (ok) {
       const results = { ...(it.results || {}), [pid]: { ok: true, pts: it.points } }
-      await this.patchItem({ revealed: true, phase: 'closed', results, correct_text: q?.answer.display ?? q?.answer.accept?.[0] })
-      await this.score(pid, it.points, `R${it.round} snelheidsvraag`)
+      await this.patchItem({ revealed: true, phase: 'closed', ends_at: null, results, correct_text: q?.answer.display ?? q?.answer.accept?.[0] })
+      await this.scoreOnce(pid, it.points, `R${it.round} snelheidsvraag #${it.seq}`)
     } else {
       const pen = this.c.settings.buzzerPenalty
       const results = { ...(it.results || {}), [pid]: { ok: false, pts: pen ? -pen : 0 } }
-      await this.patchItem({ out: [...(it.out || []), pid], results })
-      if (pen) await this.score(pid, -pen, `R${it.round} fout gebuzzd`, false)
+      await this.patchItem({ out: [...(it.out || []), pid], results, phase: 'buzz', answering: null, ends_at: null })
+      if (pen) await this.scoreOnce(pid, -pen, `R${it.round} fout gebuzzd #${it.seq}`, false)
     }
   }
   async revealBuzzAnswer() {
@@ -262,12 +338,33 @@ export class Host {
   async missions(): Promise<{ player_id: string; mission: any }[]> {
     return rpc('bg_host_missions', { p_game: this.c.gid, p_secret: this.c.secret })
   }
+  /** Ontknoping: iedereen meldt op de telefoon of de opdracht gelukt is. */
+  async startMissionReveal() {
+    const seq = (this.s.seq || 0) + 1
+    const items = roundItems(MISSION_ROUND, this.c.questions)
+    await this.write({
+      screen: 'item', round: MISSION_ROUND, seq, qIndex: 0, advance_at: undefined,
+      item: { seq, qid: 'missions', round: MISSION_ROUND, index: 0, total: items.length || 1, kind: 'mission', points: items[0]?.points ?? 3, phase: 'claim', phase_at: iso(serverNow()), speak: { at: serverNow(), text: say.missionReveal }, revealed: false, results: {}, text: 'Is jouw opdracht gelukt?' },
+    }, 'live')
+  }
+  /** Meldingen verwerken (wat de quizmaster zelf al beoordeelde blijft staan) en onthullen. */
+  async settleMissions() {
+    const seq = this.s.mission?.seq
+    const [rows, ms] = await Promise.all([this.answers(), this.missions()])
+    for (const p of this.c.players) {
+      const m = ms.find(x => x.player_id === p.id)?.mission
+      if (!m || m.seq !== seq || this.s.item?.results?.[p.id]) continue
+      const c = rows.find(r => r.player_id === p.id && r.slot === 'claim')
+      await this.judgeMission(p.id, !!c && c.payload?.ok !== false, m.points ?? 3)
+    }
+    await this.revealMissions()
+  }
   async judgeMission(pid: string, ok: boolean, points: number) {
     const it = this.s.item; if (!it) return
     const prev = it.results?.[pid]
     if (prev) return
     await this.patchItem({ results: { ...(it.results || {}), [pid]: { ok, pts: ok ? points : 0 } } })
-    if (ok) await this.score(pid, points, `R${it.round} geheime opdracht`)
+    if (ok) await this.scoreOnce(pid, points, `R${it.round} geheime opdracht #${this.s.mission?.seq ?? it.seq}`)
   }
   async revealMissions() {
     const it = this.s.item; if (!it) return
@@ -275,9 +372,9 @@ export class Host {
     const list = this.c.players.map(p => {
       const m = ms.find(x => x.player_id === p.id)?.mission
       const r = it.results?.[p.id]
-      return { player: p.id, text: m?.seq === it.seq ? m.text : '—', ok: r ? r.ok : null }
+      return { player: p.id, text: m && m.seq === this.s.mission?.seq ? m.text : '—', ok: r ? r.ok : null }
     })
-    await this.patchItem({ missions_reveal: list, revealed: true, phase: 'closed' })
+    await this.write({ mission: this.s.mission ? { ...this.s.mission, done: true } : null, item: { ...this.s.item!, missions_reveal: list, revealed: true, phase: 'closed' } })
   }
 
   // ---------- rondeuitslag & cadeaus ----------
@@ -295,17 +392,59 @@ export class Host {
   }
   async showRoundResults() {
     const round = this.s.round ?? 0
-    await this.write({ screen: 'round_results', roundResults: { round, deltas: this.roundDeltas(round) } })
+    await this.write({ screen: 'round_results', results_at: iso(serverNow()), roundResults: { round, deltas: this.roundDeltas(round) } })
   }
   async grant(pid: string, n: number, reason: string): Promise<number> {
     if (n <= 0) return 0
     return rpc<number>('bg_host_grant_rights', { p_game: this.c.gid, p_secret: this.c.secret, p_player: pid, p_count: n, p_reason: reason, p_round: this.s.round ?? null })
+  }
+  /**
+   * Cadeaurechten na een vraag. `issued`/`total` = al uitgedeelde rechten / cadeaus onder de boom.
+   * 'spread': gelijkmatig over alle vragen van de avond, zodat er tot en met de finale iets te winnen valt.
+   * Bij meer goede antwoorden dan rechten gaat degene met de minste rechten voor, daarna de snelste.
+   */
+  async award(correct: string[], earned: Record<string, number>, total: number, issued: number) {
+    const mode = this.c.settings.giftMode, it = this.s.item
+    if (mode === 'off' || !it?.qid) return
+    const counted = this.c.questions.filter(q => q.kind !== 'board' && q.kind !== 'mission').length || 1
+    const played = [...new Set([...(this.s.played || []), it.qid])]
+    const target = Math.ceil(total * Math.min(1, played.length / counted))
+    let left = mode === 'all' ? correct.length : Math.max(0, target - issued)
+    const order = correct.map((id, i) => ({ id, i })).sort((a, b) => (earned[a.id] || 0) - (earned[b.id] || 0) || a.i - b.i)
+    const gifts: string[] = []
+    for (const { id } of order) {
+      if (left <= 0) break
+      if (await this.grant(id, 1, `R${it.round} goed antwoord`)) { gifts.push(id); left-- }
+    }
+    await this.write({ played, item: { ...this.s.item!, gifts } })
+  }
+  /** Na de laatste ronde: alle overgebleven rechten om de beurt verdelen, zodat geen cadeau blijft liggen. */
+  async awardRest() {
+    if (this.c.settings.giftMode === 'off') return
+    for (let guard = 0; guard < 60; guard++) {
+      let n = 0
+      for (const p of ranked(this.c.players)) n += await this.grant(p.id, 1, 'Slotverdeling')
+      if (!n) break
+    }
   }
   async right(id: string, status: string, recipient?: string | null) {
     await rpc('bg_host_right', { p_game: this.c.gid, p_secret: this.c.secret, p_right: id, p_status: status, p_recipient: recipient ?? null })
   }
 
   async finale() { await this.startRound(8) }
-  async end() { await this.write({ screen: 'end', endStep: 0, item: null }, 'finished') }
+  async end() {
+    if (this.s.mission && !this.s.mission.done) return this.startMissionReveal()
+    await this.breakTie()
+    await this.write({ screen: 'end', endStep: 0, item: null }, 'finished')
+  }
+  /** Gelijke stand bovenaan: wie de meeste vragen goed had wint, tenzij de quizmaster zelf een volgorde heeft ingesteld. */
+  private async breakTie() {
+    const ps = byBondOrder(this.c.players), top = Math.max(...ps.map(p => p.score))
+    if (ps.filter(p => p.score === top).length < 2 || ps.some((p, i) => p.tiebreak !== i + 1)) return
+    const good = (id: string) => new Set(this.c.log.filter(l => l.player_id === id && l.delta > 0 && /^R\d/.test(l.reason || '')).map(l => l.reason)).size
+    const order = [...ps].sort((a, b) => good(b.id) - good(a.id) || a.tiebreak - b.tiebreak)
+    for (const [i, p] of order.entries()) if (p.tiebreak !== i + 1)
+      await retry(() => rpc('bg_host_player', { p_game: this.c.gid, p_secret: this.c.secret, p_player: p.id, p_tiebreak: i + 1 }))
+  }
   async endStep(n: number) { await this.write({ screen: 'end', endStep: n }) }
 }

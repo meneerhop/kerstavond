@@ -67,11 +67,11 @@ const r2: Question[] = [
   mc(2, 'Geheugen', 'Welke kleur had de tegel met de sneeuwpop?', ['Blauw', 'Rood', 'Geel', 'Roze'], 1),
 ]
 
-// ---------------- RONDE 3 – RAAD DE HIT ----------------
+// ---------------- RONDE 4 – RAAD DE HIT ----------------
 // Zet je eigen fragmenten (mp3, ±15 sec) in public/media/muziek/ met deze bestandsnamen,
 // of pas het pad aan in de Vragenbank. Zonder bestand kun je het nummer ook zelf afspelen.
 const song = (n: number, artist: string[], title: string[]): Question => ({
-  round_no: 3, sort: sortN++, kind: 'music', category: 'Muziek', difficulty: 2, points: 1,
+  round_no: 4, sort: sortN++, kind: 'music', category: 'Muziek', difficulty: 2, points: 1,
   body: { text: 'Welke hit hoor je?', audio: `media/muziek/${String(n).padStart(2, '0')}.mp3` },
   answer: { artist, title, display: `${artist[0]} – ${title[0]}` },
 })
@@ -88,25 +88,25 @@ const r3: Question[] = [
   song(10, ['Guus Meeuwis', 'Guus Meeuwis & Vagant'], ['Het is een nacht', "Het is een nacht (levensecht)"]),
 ]
 
-// ---------------- RONDE 4 – DE SNELSTE ----------------
+// ---------------- RONDE 5 – DE SNELSTE ----------------
 const r4: Question[] = [
-  buzz(4, 'Aardrijkskunde', 'Wat is de hoofdstad van Italië?', ['Rome']),
-  buzz(4, 'Natuur', 'Hoeveel poten heeft een spin?', ['8', 'acht']),
-  buzz(4, 'Rekenen', 'Hoeveel is 7 × 8?', ['56']),
-  buzz(4, 'Algemene kennis', 'Welke kleur krijg je als je blauw en geel mengt?', ['Groen']),
-  buzz(4, 'Aardrijkskunde', 'Wat is het grootste land ter wereld?', ['Rusland']),
-  buzz(4, 'Aardrijkskunde', 'In welke stad staat de Eiffeltoren?', ['Parijs']),
-  buzz(4, 'Algemene kennis', 'Hoeveel dagen heeft een schrikkeljaar?', ['366']),
-  buzz(4, 'Kerst', 'Hoe heet het rendier met de rode neus?', ['Rudolf', 'Rudolph']),
-  buzz(4, 'Sport', 'Welke voetbalclub speelt haar thuiswedstrijden in de Johan Cruijff ArenA?', ['Ajax']),
-  buzz(4, 'Rekenen', 'Wat is het kleinste getal dat deelbaar is door 2, 3 én 4?', ['12', 'twaalf']),
-  buzz(4, 'Wetenschap', 'Welke planeet wordt de rode planeet genoemd?', ['Mars']),
-  buzz(4, 'Rekenen', 'Hoeveel seconden zitten er in een uur?', ['3600', '3.600']),
+  buzz(5, 'Aardrijkskunde', 'Wat is de hoofdstad van Italië?', ['Rome']),
+  buzz(5, 'Natuur', 'Hoeveel poten heeft een spin?', ['8', 'acht']),
+  buzz(5, 'Rekenen', 'Hoeveel is 7 × 8?', ['56']),
+  buzz(5, 'Algemene kennis', 'Welke kleur krijg je als je blauw en geel mengt?', ['Groen']),
+  buzz(5, 'Aardrijkskunde', 'Wat is het grootste land ter wereld?', ['Rusland']),
+  buzz(5, 'Aardrijkskunde', 'In welke stad staat de Eiffeltoren?', ['Parijs']),
+  buzz(5, 'Algemene kennis', 'Hoeveel dagen heeft een schrikkeljaar?', ['366']),
+  buzz(5, 'Kerst', 'Hoe heet het rendier met de rode neus?', ['Rudolf', 'Rudolph']),
+  buzz(5, 'Sport', 'Welke voetbalclub speelt haar thuiswedstrijden in de Johan Cruijff ArenA?', ['Ajax']),
+  buzz(5, 'Rekenen', 'Wat is het kleinste getal dat deelbaar is door 2, 3 én 4?', ['12', 'twaalf']),
+  buzz(5, 'Wetenschap', 'Welke planeet wordt de rode planeet genoemd?', ['Mars']),
+  buzz(5, 'Rekenen', 'Hoeveel seconden zitten er in een uur?', ['3600', '3.600']),
 ]
 
-// ---------------- RONDE 5 – DE SABOTEUR ----------------
+// ---------------- RONDE 3 – DE SABOTEUR ----------------
 const mission = (text: string, points = 3): Question =>
-  ({ round_no: 5, sort: sortN++, kind: 'mission', category: 'Opdracht', difficulty: 2, points, body: { text }, answer: {} })
+  ({ round_no: 3, sort: sortN++, kind: 'mission', category: 'Opdracht', difficulty: 2, points, body: { text }, answer: {} })
 const r5: Question[] = [
   mission('Zorg dat iemand anders het woord "kerstboom" uitspreekt.'),
   mission('Laat iemand een (stukje van een) liedje zingen.'),

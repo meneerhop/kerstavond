@@ -8,7 +8,7 @@ export interface QBody {
   text?: string
   options?: string[]
   hints?: string[]
-  audio?: string          // pad of URL naar muziekfragment (ronde 3)
+  audio?: string          // pad of URL naar muziekfragment (ronde 4)
   image?: string          // optionele afbeelding bij de vraag
   board?: BoardTile[]     // geheugenbord (ronde 2)
   wagers?: number[]       // inzetopties (ronde 7)
@@ -95,20 +95,30 @@ export interface LiveItem {
   wagers_shown?: Record<string, number>
   phase: Phase
   phase_at?: string
+  speak?: { at: number; text: string }   // presentator op tv (servertijd in ms)
+  open_at?: string | null         // tot dit moment leest de presentator voor; daarna kan iedereen tegelijk reageren
+  reread?: boolean                // gepauzeerd tijdens het voorlezen: opnieuw voorlezen bij hervatten
+  answering?: string | null       // buzzer: deze speler typt nu zijn antwoord
   ends_at?: string | null
   duration?: number
+  fast?: { at: string; left: number } | null  // iedereen klaar: klok raast van `left` sec naar 0
+  next_at?: string | null         // automatisch door naar het volgende onderdeel (null = vastgehouden)
   remaining?: number | null       // bewaard tijdens pauze
   out?: string[]                  // buzzer: spelers die fout hadden
   revealed?: boolean
   correct_text?: string
   correct_index?: number
   results?: Record<string, ItemResult>
+  gifts?: string[]                // spelers die met deze vraag een cadeaurecht verdienden
   play?: number                   // nonce: tv speelt fragment af
+  brief?: boolean                 // opdrachten zijn net uitgedeeld en lopen door in de volgende rondes
   missions_reveal?: { player: string; text: string; ok: boolean | null }[]
 }
 
 export interface GameState {
   screen: Screen
+  rev?: number                    // loopt op bij iedere wijziging: oudere standen worden genegeerd
+  director?: string               // dit dashboard voert de automatische regie (nooit twee tegelijk)
   seq: number
   paused?: boolean
   round?: number | null
@@ -116,6 +126,10 @@ export interface GameState {
   item?: LiveItem | null
   intro?: number                  // nonce: start introductie op tv
   roundResults?: { round: number; deltas: Record<string, number> }
+  mission?: { seq: number; until: number; done?: boolean } | null  // lopende geheime opdrachten
+  advance_at?: string | null        // ronde-introductie: automatisch beginnen (null = vastgehouden)
+  results_at?: string             // sinds wanneer de rondeuitslag in beeld is
+  played?: string[]               // al gespeelde vragen (voor eerlijke verdeling van cadeaurechten)
   winner?: string | null
   endStep?: number
 }
@@ -129,7 +143,13 @@ export interface Settings {
   hintPoints: boolean             // ronde 6: meer punten bij minder hints
   showSpoilers: boolean
   test?: boolean                  // testsessie met eigen testvragen
-  autoReveal: boolean             // na afloop timer automatisch onthullen
+  autoReveal: boolean             // onthullen als de timer afloopt of iedereen klaar is
+  giftMode: 'spread' | 'all' | 'off'   // cadeaurecht bij goed antwoord: verdeeld over de avond / altijd / uit
+  missionUntil: number            // geheime opdrachten lopen door t/m deze ronde
+  presenter: boolean              // vragen voorlezen op tv
+  buzzAuto: boolean               // buzzer: antwoord typen en automatisch nakijken
+  giftBreak: number               // sec pauze om cadeaus uit te pakken voor de volgende ronde start
+  autoNext: number                // sec na het antwoord automatisch verder (0 = handmatig)
 }
 
 export interface Game {
@@ -144,13 +164,19 @@ export interface Game {
 
 export const DEFAULT_SETTINGS: Settings = {
   sound: true,
-  timers: { mc: 20, open: 35, music: 30, wager: 25, board: 30, hints: 0 },
+  timers: { mc: 20, open: 35, music: 30, wager: 25, board: 30, hints: 20 },
   musicBonus: 1,
   buzzerPenalty: 0,
   giftDefaults: [2, 1, 1, 0],
   hintPoints: true,
   showSpoilers: false,
   autoReveal: true,
+  giftMode: 'spread',
+  missionUntil: 7,
+  presenter: true,
+  buzzAuto: true,
+  giftBreak: 60,
+  autoNext: 8,
 }
 
 export function settingsOf(g?: Game | null): Settings {

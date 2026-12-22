@@ -39,13 +39,18 @@ export function Snow({ n = 70 }: { n?: number }) {
   return <canvas ref={ref} className="snow" width={1920} height={1080} />
 }
 
-export function Countdown({ endsAt, duration, now, onTick }: { endsAt?: string | null; duration?: number; now: number; onTick?: (s: number) => void }) {
-  const left = endsAt ? Math.max(0, Math.ceil((new Date(endsAt).getTime() - now) / 1000)) : 0
+export function Countdown({ endsAt, duration, now, onTick, fast }: { endsAt?: string | null; duration?: number; now: number; fast?: { at: string; left: number } | null; onTick?: (s: number) => void }) {
+  let ms = endsAt ? Math.max(0, new Date(endsAt).getTime() - now) : 0
+  if (endsAt && fast) { // versneld aflopen: speel de resterende tijd af in de korte tijd tot endsAt
+    const span = Math.max(1, new Date(endsAt).getTime() - new Date(fast.at).getTime())
+    ms = Math.min(1, ms / span) * fast.left * 1000
+  }
+  const left = Math.ceil(ms / 1000)
   const last = useRef(left)
   useEffect(() => { if (left !== last.current) { last.current = left; onTick?.(left) } }, [left, onTick])
   if (!endsAt) return null
   const total = Math.max(1, duration || 20)
-  const frac = Math.min(1, Math.max(0, (new Date(endsAt).getTime() - now) / (total * 1000)))
+  const frac = Math.min(1, ms / (total * 1000))
   const C = 2 * Math.PI * 70
   return (
     <div className={'timer' + (left <= 5 ? ' low' : '')}>
@@ -137,7 +142,7 @@ export function useCssAssets() {
     // absolute URL's: relatieve paden in CSS-variabelen worden anders t.o.v. het stylesheet opgelost
     const r = document.documentElement.style
     const abs = (f: string) => `url("${new URL(asset(f), location.href).href}")`
-    r.setProperty('--frame-img', abs('frame.png'))
+    r.setProperty('--frame-img', abs('empty-frame.png'))
     r.setProperty('--plate-img', abs('plate.png'))
     r.setProperty('--brick', abs('bg-brick.jpg'))
   }, [])

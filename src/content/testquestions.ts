@@ -11,9 +11,9 @@ const q = (round_no: number, kind: Question['kind'], category: string, points: n
 const mc = (r: number, c: string, text: string, options: string[], correct: number, points = 1) => q(r, 'mc', c, points, { text, options }, { correct, display: options[correct] })
 const buzz = (r: number, c: string, text: string, accept: string[], points = 2) => q(r, 'buzzer', c, points, { text }, { accept, display: accept[0] })
 const wager = (r: number, c: string, text: string, options: string[], correct: number) => q(r, 'wager', c, 0, { text, options, wagers: [1, 2, 3, 5] }, { correct, display: options[correct] })
-const song = (file: string, artist: string[], title: string[]) => q(3, 'music', 'Testmelodie', 1, { text: 'Welke melodie hoor je?', audio: `media/test/${file}.mp3` }, { artist, title, display: `${artist[0]} – ${title[0]}` })
+const song = (file: string, artist: string[], title: string[]) => q(4, 'music', 'Testmelodie', 1, { text: 'Welke melodie hoor je?', audio: `media/test/${file}.mp3` }, { artist, title, display: `${artist[0]} – ${title[0]}` })
 const who = (hints: string[], accept: string[]) => q(6, 'hints', 'Wie ben ik?', 1, { text: 'Wie ben ik?', hints }, { accept, display: accept[0] })
-const mission = (text: string) => q(5, 'mission', 'Opdracht', 3, { text }, {})
+const mission = (text: string) => q(3, 'mission', 'Opdracht', 3, { text }, {})
 
 const K = { rood: '#d62828', blauw: '#1f6fd1', groen: '#2a9d48', geel: '#f2c230', paars: '#7b3fb8', oranje: '#f07b1a', roze: '#e85d9e' }
 const BOARD: BoardTile[] = [
@@ -41,10 +41,10 @@ export const TEST_QUESTIONS: Question[] = [
   song('03', ['Franz Xaver Gruber', 'Gruber', 'Kerstliedje', 'Traditioneel'], ['Stille Nacht', 'Silent Night']),
   song('04', ['Beethoven', 'Ludwig van Beethoven'], ['Für Elise', 'Fur Elise']),
 
-  buzz(4, 'Test', 'Welke dag komt er na maandag?', ['Dinsdag']),
-  buzz(4, 'Test', 'Hoeveel is 2 + 2?', ['4', 'vier']),
-  buzz(4, 'Test', 'Welk dier geeft melk en staat in de wei?', ['Koe', 'Een koe']),
-  buzz(4, 'Test', 'Wat is het tegenovergestelde van warm?', ['Koud']),
+  buzz(5, 'Test', 'Welke dag komt er na maandag?', ['Dinsdag']),
+  buzz(5, 'Test', 'Hoeveel is 2 + 2?', ['4', 'vier']),
+  buzz(5, 'Test', 'Welk dier geeft melk en staat in de wei?', ['Koe', 'Een koe']),
+  buzz(5, 'Test', 'Wat is het tegenovergestelde van warm?', ['Koud']),
 
   mission('TEST: laat iemand het woord "televisie" zeggen.'),
   mission('TEST: laat iemand jouw telefoon aanwijzen.'),
