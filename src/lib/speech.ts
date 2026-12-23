@@ -31,6 +31,8 @@ export const say = {
   wager: (category?: string | null) => `Zet je punten in! De categorie is: ${category || 'verrassing'}.`,
   missionBrief: `De saboteurs zijn actief! Bekijk je geheime opdracht op je telefoon. Voer hem ongemerkt uit, en vertrouw niemand.`,
   missionReveal: 'Tijd voor de ontknoping van de saboteurs! Is jouw geheime opdracht gelukt? Meld het nu, op je telefoon.',
+  /** Voorstellen in de introductie, in de volgorde van de desks. */
+  player: (name: string, i: number) => `${i === 3 ? 'En ' : ''}${name}, van de ${['Vossen', 'Gieren', 'Slangen', 'Haaien'][i]}.`,
   buzz: (name: string) => `${name}, zeg het maar!`,
   winner: (name: string) => `En de winnaar van De Bondgenoten, kersteditie, is: ${name}! Van harte gefeliciteerd!`,
 }
@@ -41,7 +43,7 @@ export const introSecs = (presenter: boolean) => 26.4 + studioSecs(presenter) + 
 
 /** Alle vaste zinnen bij een vragenlijst; gebruikt om de stem op te nemen. */
 export function allLines(qs: Question[], names: string[]): string[] {
-  const out = [say.welcome, say.missionBrief, say.missionReveal, ...[1, 2, 3, 4, 5, 6, 7, 8].map(say.round), ...names.flatMap(n => [say.buzz(n), say.winner(n)])]
+  const out = [say.welcome, say.missionBrief, say.missionReveal, ...[1, 2, 3, 4, 5, 6, 7, 8].map(say.round), ...names.map(say.player), ...names.flatMap(n => [say.buzz(n), say.winner(n)])]
   for (const q of qs) {
     if (q.kind === 'mission' || q.round_no === MISSION_ROUND) continue
     if (q.kind === 'hints') (q.body.hints || []).forEach((_, i) => out.push(say.hint(q.body.hints, i + 1)))

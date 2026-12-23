@@ -8,7 +8,7 @@ import voices from '../content/voice.json'
 import { DEFAULT_QUESTIONS } from '../content/questions'
 import { TEST_QUESTIONS } from '../content/testquestions'
 import { hasVoice, say, studioSecs, voiceKey } from '../lib/speech'
-import { BONDS, asset, byBondOrder, isOnline, ranked } from '../lib/bonds'
+import { BONDS, BOND_ORDER, asset, byBondOrder, isOnline, ranked } from '../lib/bonds'
 import { giftMoment, giftStats } from '../lib/gifts'
 import { sfx, setSoundEnabled, unlockAudio } from '../lib/sound'
 import { Countdown, RankingBoard, Snow, Stage, Toasts } from '../components/common'
@@ -248,7 +248,7 @@ export default function TvPage() {
       <AnimatePresence mode="wait">
         <motion.div key={st.screen + (st.screen === 'item' ? '-' + it?.seq : st.screen === 'round_intro' ? '-' + st.round : st.screen === 'intro' ? '-' + st.intro : '')} className="layer" {...fade}>
           {st.screen === 'lobby' && <Lobby view3d={view3d} code={g.game.code} players={g.players} now={now} />}
-          {st.screen === 'intro' && <Intro view3d={view3d} onPhase={setIntroPh} nonce={st.intro || 0} players={g.players} presenter={settings.presenter} />}
+          {st.screen === 'intro' && <Intro key={st.intro || 0} view3d={view3d} onPhase={setIntroPh} players={g.players} presenter={settings.presenter} />}
           {st.screen === 'ranking' && led && <RankingBoard players={g.players} />}
           {st.screen === 'round_intro' && <>{view3d ? <RoundIntro3D round={st.round || 1} desks={shot.kind === 'desks'} /> : <RoundIntro round={st.round || 1} />}{st.advance_at && <div className="gplate next-up">WE BEGINNEN OVER <b className="goldtext">{Math.max(0, Math.ceil((new Date(st.advance_at).getTime() - now) / 1000))}</b></div>}</>}
           {st.screen === 'item' && it && <><ItemScreen led={led} view3d={view3d} it={it} players={g.players} now={now} st={st} /><NextUp it={it} now={now} /></>}
@@ -322,19 +322,27 @@ function Lobby({ code, players, now, view3d }: { view3d: boolean; code: string; 
 }
 
 // =====================================================================
-function Intro({ nonce, players, presenter, view3d, onPhase }: { view3d: boolean; onPhase: (p: IntroPh) => void; nonce: number; players: Player[]; presenter: boolean }) {
+function Intro({ players, presenter, view3d, onPhase }: { view3d: boolean; onPhase: (p: IntroPh) => void; players: Player[]; presenter: boolean }) {
   type Ph = 'video' | 'studio' | 'title' | 'bond' | 'ranking'
   const [ph, setPh] = useState<Ph>('video')
   const [bi, setBi] = useState(0)
   const vid = useRef<HTMLVideoElement>(null)
-  const video = useMemo(() => cached(asset('leader.mp4')), [nonce])
+  const video = useMemo(() => cached(asset('leader.mp4')), [])   // niet wisselen tijdens het afspelen
   const order = byBondOrder(players)
-  useEffect(() => { setPh('video'); setBi(0) }, [nonce])
+  useEffect(() => () => hush(), [])   // opnieuw gestart of door naar het spel: presentator stil
   useEffect(() => { onPhase({ ph, bi }) }, [ph, bi]) // eslint-disable-line
   useEffect(() => {
     if (ph === 'video') {
-      const v = vid.current
-      if (v) { v.currentTime = 0; v.play().catch(() => setPh('studio')) }
+      const v = vid.current, start = Date.now(); let last = -1, stuck = 0
+      const go = () => v?.play().catch(e => { if (e?.name === 'NotAllowedError' && v) { v.muted = true; v.play().catch(() => {}) } })
+      go()
+      // loopt de leader niet? Nog eens proberen, en na 8 seconden stilstand verder met de studio
+      const t = setInterval(() => {
+        if (!v || v.error || Date.now() - start > 60000) return setPh('studio')
+        if (v.currentTime > last + .05) { last = v.currentTime; stuck = 0; return }
+        if (++stuck >= 8) setPh('studio'); else if (v.paused && !v.ended) go()
+      }, 1000)
+      return () => clearInterval(t)
     }
     if (ph === 'studio') {
       sfx('whoosh'); if (presenter) speak(say.welcome)
@@ -342,9 +350,10 @@ function Intro({ nonce, players, presenter, view3d, onPhase }: { view3d: boolean
     }
     if (ph === 'title') { sfx('hit'); const t = setTimeout(() => setPh('bond'), 5500); return () => clearTimeout(t) }
     if (ph === 'bond') {
-      sfx('whoosh'); setTimeout(() => sfx('hit'), 350)
+      sfx('whoosh'); const hit = setTimeout(() => sfx('hit'), 350)
+      const vt = setTimeout(() => { if (presenter && order[bi]) speak(say.player(order[bi].name, BOND_ORDER.indexOf(order[bi].bond))) }, view3d ? 900 : 700)
       const t = setTimeout(() => { if (bi < order.length - 1) setBi(bi + 1); else setPh('ranking') }, 3600)
-      return () => clearTimeout(t)
+      return () => { clearTimeout(t); clearTimeout(vt); clearTimeout(hit) }
     }
     if (ph === 'ranking') sfx('leader')
   }, [ph, bi, order.length])
