@@ -128,6 +128,7 @@ export interface GameState {
   roundResults?: { round: number; deltas: Record<string, number> }
   mission?: { seq: number; until: number; done?: boolean } | null  // lopende geheime opdrachten
   advance_at?: string | null        // ronde-introductie: automatisch beginnen (null = vastgehouden)
+  gift?: { at: string; mid: boolean; back: number } | null   // lopend cadeaumoment; mid = midden in de ronde, daarna verder met onderdeel `back`
   results_at?: string             // sinds wanneer de rondeuitslag in beeld is
   played?: string[]               // al gespeelde vragen (voor eerlijke verdeling van cadeaurechten)
   winner?: string | null
@@ -148,7 +149,8 @@ export interface Settings {
   missionUntil: number            // geheime opdrachten lopen door t/m deze ronde
   presenter: boolean              // vragen voorlezen op tv
   buzzAuto: boolean               // buzzer: antwoord typen en automatisch nakijken
-  giftBreak: number               // sec pauze om cadeaus uit te pakken voor de volgende ronde start
+  giftBreak: number               // na zoveel sec mag iedereen op 'Toch verder' drukken als iemand 'Klaar' vergeet
+  giftEvery: number               // tussendoor een cadeaumoment na ongeveer zoveel vragen (0 = alleen na de ronde)
   autoNext: number                // sec na het antwoord automatisch verder (0 = handmatig)
 }
 
@@ -175,7 +177,8 @@ export const DEFAULT_SETTINGS: Settings = {
   missionUntil: 7,
   presenter: true,
   buzzAuto: true,
-  giftBreak: 60,
+  giftBreak: 90,
+  giftEvery: 5,
   autoNext: 8,
 }
 

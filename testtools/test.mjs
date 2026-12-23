@@ -1,11 +1,11 @@
 // Bouwt de site voor de testserver, start die, draait een test en ruimt weer op.
-//   node testtools/test.mjs pauze | punten | avond | haper | echt
+//   node testtools/test.mjs pauze | uitpakken | punten | avond | cadeaus | haper | echt
 import { spawn, spawnSync } from 'child_process'
 import path from 'path'
 import { fileURLToPath } from 'url'
 const HIER = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HIER, '..')
 const soort = process.argv[2] || 'pauze'
-if (!['pauze', 'punten', 'avond', 'haper', 'echt'].includes(soort)) { console.log('Kies: pauze, punten, avond, haper of echt'); process.exit(1) }
+if (!['pauze', 'uitpakken', 'punten', 'avond', 'cadeaus', 'haper', 'echt'].includes(soort)) { console.log('Kies: pauze, uitpakken, punten, avond, cadeaus, haper of echt'); process.exit(1) }
 const PORT = process.env.PORT || '5055', URL_ = 'http://localhost:' + PORT, DIST = path.join(HIER, PORT === '5055' ? 'dist' : 'dist-' + PORT)
 const node = (a, env = {}) => spawnSync(process.execPath, a, { cwd: ROOT, stdio: 'inherit', env: { ...process.env, ...env } }).status
 if (node(['node_modules/vite/bin/vite.js', 'build', '--outDir', DIST, '--emptyOutDir'], { VITE_SUPABASE_URL: URL_, VITE_SUPABASE_ANON_KEY: 'testkey' })) process.exit(1)
@@ -18,5 +18,5 @@ if (soort === 'punten') {
   const { build } = await import('esbuild')
   await build({ entryPoints: [path.join(HIER, 'punten.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: uit, logLevel: 'error', define: { 'import.meta.env': JSON.stringify({ VITE_SUPABASE_URL: URL_, VITE_SUPABASE_ANON_KEY: 'k' }) } })
   code = node([uit], { PORT })
-} else code = node(soort === 'pauze' ? ['testtools/pauze.mjs'] : ['testtools/hands.mjs', soort], { PORT })
+} else code = node(['pauze', 'uitpakken'].includes(soort) ? [`testtools/${soort}.mjs`] : ['testtools/hands.mjs', ...process.argv.slice(2)], { PORT })
 server.kill(); process.exit(code ?? 1)

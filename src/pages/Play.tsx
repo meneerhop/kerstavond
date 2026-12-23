@@ -4,7 +4,7 @@ import { BONDS, BOND_ORDER, asset, positionOf, ranked } from '../lib/bonds'
 import { Cheque } from '../components/Cheque'
 import { errText, retry, rpc } from '../lib/supabase'
 import { serverNow, useAwake, useGame, useTick } from '../lib/useGame'
-import { giftStats } from '../lib/gifts'
+import { giftMoment, giftStats } from '../lib/gifts'
 import { CARD_INFO, roundMeta } from '../content/rounds'
 import { settingsOf } from '../lib/types'
 import type { BondId, GameState, LiveItem, Player } from '../lib/types'
@@ -123,7 +123,7 @@ function Controller({ g, seat, me, onLost }: { g: ReturnType<typeof useGame>; se
     catch (e: any) {
       const m = String(e?.message || '')
       if (!m.includes('ALREADY')) setLocal(l => { const x = { ...(l[String(it.seq)] || {}) }; delete x[slot]; return { ...l, [String(it.seq)]: x } })
-      if (!(slot === 'buzz' && m.includes('CLOSED'))) setErr(errText(e))   // net te laat gedrukt: geen foutmelding nodig
+      if (!(slot === 'buzz' && m.includes('CLOSED')) && slot !== 'claim') setErr(errText(e))   // net te laat gedrukt: geen foutmelding nodig
     }
     refreshMe(); g.reload()
   }
@@ -133,7 +133,11 @@ function Controller({ g, seat, me, onLost }: { g: ReturnType<typeof useGame>; se
   const openRights = myRights.filter(r => r.status === 'open')
   const saving = settingsOf(g.game).giftMode !== 'off' && ['item', 'round_intro', 'intro'].includes(st.screen)
   // nieuwe vraag: vanzelf terug naar het spel
-  useEffect(() => { if (st.screen === 'item') setTab('spel') }, [st.screen, it?.seq])
+  // nieuwe vraag, nieuwe ronde of cadeaumoment voorbij: altijd terug naar het spel
+  useEffect(() => { if (st.screen !== 'gifts') setTab('spel') }, [st.screen, it?.seq])
+  // zelf 'Alles uitgepakt' gemeld: ook meteen terug
+  const unpacked = st.screen === 'gifts' && answersNow.claim != null
+  useEffect(() => { if (unpacked) setTab('spel') }, [unpacked])
   // na de ronde een cadeau te kiezen? Meteen het juiste scherm
   useEffect(() => { if (st.screen === 'gifts' && openRights.length > 0) setTab('cadeaus') }, [st.screen, openRights.length > 0]) // eslint-disable-line
   const myCards = g.cards.filter(c => c.player_id === me.id && c.status === 'available')
@@ -156,10 +160,11 @@ function Controller({ g, seat, me, onLost }: { g: ReturnType<typeof useGame>; se
         {!g.online && <div className="err">Verbinding weggevallen – we proberen het opnieuw…</div>}
         {st.paused && <div className="ph-big"><div style={{ fontSize: 60 }}>⏸</div><div className="upper" style={{ fontSize: 26 }}>Pauze</div><div className="muted">Even wachten op de quizmaster.</div></div>}
 
+        {!st.paused && st.screen === 'gifts' && st.gift && <Uitpakken g={g} st={st} me={me} now={now} done={answersNow.claim != null} openRights={openRights.length} submit={submit} />}
         {!st.paused && tab === 'spel' && (
           <>
             {openRights.length > 0 && (saving
-              ? <div className="okmsg">🎁 {openRights.length} cadeaurecht{openRights.length > 1 ? 'en' : ''} gespaard. Pakken mag na deze ronde.</div>
+              ? <div className="okmsg">🎁 {openRights.length} cadeaurecht{openRights.length > 1 ? 'en' : ''} verdiend. Pakken mag bij het volgende cadeaumoment.</div>
               : <button className="ph-btn ph-gold" onClick={() => setTab('cadeaus')}>🎁 Je mag {openRights.length > 1 ? `${openRights.length} cadeaus` : 'een cadeau'} pakken! Tik hier</button>)}
             <GameView st={st} it={it} me={me} players={g.players} answers={answersNow} mission={mine.mission} submit={submit} now={now} />
             {st.mission && !st.mission.done && mine.mission?.seq === st.mission.seq && !(st.screen === 'item' && it?.kind === 'mission') && <MissionReminder text={mine.mission.text} until={st.mission.until} />}
@@ -168,6 +173,30 @@ function Controller({ g, seat, me, onLost }: { g: ReturnType<typeof useGame>; se
         {!st.paused && tab === 'cadeaus' && <GiftsView g={g} me={me} seat={seat} gs={gs} saving={saving} />}
         {!st.paused && tab === 'kaarten' && <CardsView g={g} me={me} seat={seat} />}
       </div>
+    </div>
+  )
+}
+
+/** Cadeaumoment: de ontvanger meldt zelf dat alles is uitgepakt; daarna gaat het spel verder. */
+function Uitpakken({ g, st, me, now, done, openRights, submit }: { g: ReturnType<typeof useGame>; st: GameState; me: Player; now: number; done: boolean; openRights: number; submit: (slot: string, p: any) => void }) {
+  const m = giftMoment(g.rights, st.gift?.at)
+  const mine = m.rights.filter(r => r.recipient_id === me.id)
+  const nm = (id: string) => g.players.find(p => p.id === id)?.name || ''
+  const from = [...new Set(mine.map(r => nm(r.earner_id)))].join(' en ')
+  const wait = m.recipients.filter(id => id !== me.id && g.players.find(p => p.id === id)?.answered_seq !== st.item?.seq).map(nm)
+  const late = now - new Date(st.gift!.at).getTime() > settingsOf(g.game).giftBreak * 1000
+  return (
+    <div className="ph-card" style={{ display: 'grid', gap: 10, textAlign: 'center' }}>
+      {mine.length > 0 && !done && <>
+        <div className="upper" style={{ fontSize: 22 }}>🎁 {mine.length > 1 ? `${mine.length} cadeaus` : 'Een cadeau'} voor jou!</div>
+        <div className="muted">{from} {from.includes(' en ') ? 'pakken' : 'pakt'} {mine.length > 1 ? 'ze' : 'het'} onder de boom.</div>
+        {m.open === 0
+          ? <button className="ph-btn ph-gold" onClick={() => submit('claim', { ok: true })}>✅ Alles uitgepakt, verder!</button>
+          : <div className="muted small">Wacht tot iedereen heeft gekozen…</div>}
+      </>}
+      {mine.length > 0 && done && <div className="okmsg">Uitgepakt ✓</div>}
+      {(mine.length === 0 || done) && openRights === 0 && <div className="muted">{m.open > 0 ? 'Er wordt nog een cadeau gekozen…' : wait.length ? `${wait.join(' en ')} ${wait.length > 1 ? 'pakken' : 'pakt'} uit…` : 'We gaan zo verder!'}</div>}
+      {late && !done && <button className="ph-btn ph-ghost" onClick={() => submit('claim', { ok: true, force: true })}>⏭ Toch verder gaan</button>}
     </div>
   )
 }
@@ -218,7 +247,7 @@ function GameView({ st, it, me, players, answers, mission, submit, now }: {
       <div className="ph-big"><div className="upper" style={{ fontSize: 24 }}>Gefeliciteerd!</div><Cheque name={me.name} small /></div>
     )
     if (st.screen === 'end') return <Big icon="🏆" title="Eindstand" sub={`Jij eindigt op plek ${positionOf(players, me)} met ${me.score} punten.`} />
-    if (st.screen === 'gifts') return <Big icon="🎁" title="Cadeaumoment" sub="Heb je een cadeaurecht? Kies bij Cadeaus voor wie je een cadeau pakt." />
+    if (st.screen === 'gifts') return <Big icon="🎁" title="Cadeaumoment" sub="Is alles uitgepakt? Dan gaan we vanzelf verder." />
     return <Big icon="📺" title="Kijk naar de tv" sub={`Je staat op plek ${positionOf(players, me)} met ${me.score} punten.`} />
   }
 
@@ -229,7 +258,7 @@ function GameView({ st, it, me, players, answers, mission, submit, now }: {
         <div style={{ fontSize: 80 }}>{res?.ok ? '✅' : '❌'}</div>
         <div className="upper" style={{ fontSize: 26 }}>{res?.ok ? 'Goed!' : 'Helaas'}</div>
         {res?.pts ? <div style={{ fontSize: 38, color: res.pts > 0 ? '#8fffaa' : '#ff8a7a' }}>{res.pts > 0 ? '+' : ''}{res.pts}</div> : null}
-        {it.gifts?.includes(me.id) && <div className="okmsg" style={{ fontSize: 20 }}>🎁 Je verdient een cadeaurecht!</div>}
+        {it.gifts?.includes(me.id) && <div className="okmsg" style={{ fontSize: 20 }}>🎁 Je verdient {(n => n > 1 ? `${n} cadeaurechten` : 'een cadeaurecht')(it.gifts.filter(x => x === me.id).length)}!</div>}
         {it.correct_text && <div className="ph-card" style={{ width: '100%' }}><div className="muted small upper">Juiste antwoord</div><div style={{ fontSize: 20 }}>{it.correct_text}</div></div>}
       </div>
     )
@@ -377,7 +406,7 @@ function GiftsView({ g, me, seat, gs, saving }: { saving: boolean; g: ReturnType
       {open.length > 0 ? (
         <div className="ph-card" style={{ display: 'grid', gap: 10 }}>
           <div className="upper">Je hebt {open.length} cadeaurecht{open.length > 1 ? 'en' : ''}</div>
-          <div className="muted small">{saving ? 'Gespaard! Na deze ronde kies je voor wie je een cadeau pakt.' : 'Voor wie pak je een cadeau? (Nooit voor jezelf!)'}</div>
+          <div className="muted small">{saving ? 'Zo meteen kies je voor wie je een cadeau pakt.' : 'Voor wie pak je een cadeau? (Nooit voor jezelf!)'}</div>
           {others.map(s => {
             const full = s.remaining <= 0
             const bb = BONDS[s.player.bond]

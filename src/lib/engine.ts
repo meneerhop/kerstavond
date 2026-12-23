@@ -52,7 +52,18 @@ export class Host {
   lobby() { return this.write({ screen: 'lobby' }, 'lobby') }
   intro() { return this.write({ screen: 'intro', intro: Date.now() }, 'live') }
   ranking() { return this.write({ screen: 'ranking' }) }
-  gifts() { return this.write({ screen: 'gifts' }) }
+  /**
+   * Cadeaumoment. Krijgt een eigen volgnummer en staat open voor 'claim', zodat de ontvangers op hun
+   * telefoon 'Alles uitgepakt' kunnen melden (via dezelfde databasefunctie als de antwoorden).
+   */
+  gifts(mid = false) {
+    const seq = (this.s.seq || 0) + 1, now = serverNow()
+    const base: LiveItem = this.s.item ?? { seq, round: this.s.round ?? 0, index: -1, total: 0, kind: 'open', points: 0, phase: 'claim', revealed: true }
+    return this.write({
+      screen: 'gifts', seq, gift: { at: !mid && this.s.results_at && this.s.screen === 'round_results' ? this.s.results_at : iso(now), mid, back: (this.s.qIndex ?? -1) + (this.s.item && !this.s.item.revealed && !this.s.item.brief && this.s.item.kind !== 'board' ? 0 : 1) },
+      item: { ...base, seq, phase: 'claim', phase_at: iso(now), ends_at: null, next_at: undefined, speak: undefined, open_at: null, revealed: true, fast: null, remaining: null },
+    })
+  }
   showItem() {
     const it = this.s.item
     return this.write({ screen: 'item', item: it?.next_at ? { ...it, next_at: undefined } : it })
@@ -60,7 +71,7 @@ export class Host {
 
   // ---------- presentator ----------
   /** Voorleestijd in sec, met een kleine marge zodat elk scherm de vraag op tijd binnen heeft. */
-  private lead(text: string) { return this.c.settings.presenter && text ? voiceSecs(text) + 1 : 0 }
+  private lead(text: string) { return this.c.settings.presenter && text ? voiceSecs(text) + 1.4 : 0 }
   /** Voorlezen, en daarna pas voor iedereen tegelijk open. */
   private reading(text: string, secs: number): Partial<LiveItem> {
     const now = serverNow(), lead = this.lead(text), open = now + lead * 1000
@@ -406,17 +417,35 @@ export class Host {
   async award(correct: string[], earned: Record<string, number>, total: number, issued: number) {
     const mode = this.c.settings.giftMode, it = this.s.item
     if (mode === 'off' || !it?.qid) return
-    const counted = this.c.questions.filter(q => q.kind !== 'board' && q.kind !== 'mission').length || 1
     const played = [...new Set([...(this.s.played || []), it.qid])]
-    const target = Math.ceil(total * Math.min(1, played.length / counted))
+    const target = this.giftTarget(total, played.length)
     let left = mode === 'all' ? correct.length : Math.max(0, target - issued)
+    const most = mode === 'all' ? 1 : 3   // veel cadeaus onder de boom: dan levert een goed antwoord er soms 2 of 3 op
     const order = correct.map((id, i) => ({ id, i })).sort((a, b) => (earned[a.id] || 0) - (earned[b.id] || 0) || a.i - b.i)
     const gifts: string[] = []
-    for (const { id } of order) {
+    for (let i = 0; i < most; i++) for (const { id } of order) {
       if (left <= 0) break
       if (await this.grant(id, 1, `R${it.round} goed antwoord`)) { gifts.push(id); left-- }
     }
     await this.write({ played, item: { ...this.s.item!, gifts } })
+  }
+  /** Zoveel rechten horen er na `played` vragen uitgedeeld te zijn. */
+  private giftTarget(total: number, played: number) {
+    const counted = this.c.questions.filter(q => q.kind !== 'board' && q.kind !== 'mission').length || 1
+    return Math.ceil(total * Math.min(1, played / counted))
+  }
+  /**
+   * Vlak voor een cadeaumoment: waren er weinig goede antwoorden, dan loopt het uitdelen achter. Die rechten gaan
+   * nu naar wie er het minst verdiende, zodat er later op de avond geen berg cadeaus in één keer ligt.
+   */
+  async catchUp(earned: Record<string, number>, total: number, issued: number) {
+    if (this.c.settings.giftMode !== 'spread' || !total) return
+    const have = { ...earned }, full = new Set<string>()
+    for (let left = this.giftTarget(total, (this.s.played || []).length) - issued; left > 1;) {
+      const p = ranked(this.c.players).reverse().filter(p => !full.has(p.id)).sort((a, b) => (have[a.id] || 0) - (have[b.id] || 0))[0]
+      if (!p) break
+      if (await this.grant(p.id, 1, 'Troostcadeau')) { have[p.id] = (have[p.id] || 0) + 1; left-- } else full.add(p.id)
+    }
   }
   /** Na de laatste ronde: alle overgebleven rechten om de beurt verdelen, zodat geen cadeau blijft liggen. */
   async awardRest() {

@@ -131,7 +131,7 @@ export function useGame(code: string | undefined, opts: { withLog?: boolean } = 
   // Vraag open: extra vaak controleren. Bij de buzzer op ieder scherm (wie drukte eerst?),
   // bij andere vragen alleen op het dashboard (heeft iedereen geantwoord?).
   const live = d.game?.state?.screen === 'item' ? d.game.state.item : null
-  const buzzing = !!live && !live.revealed && (live.kind === 'buzzer' || !!opts.withLog)
+  const buzzing = !!live && !live.revealed && (live.kind === 'buzzer' || !!opts.withLog) || d.game?.state?.screen === 'gifts'
   useEffect(() => {
     if (!buzzing) return
     return every(1000, load, !!opts.withLog)

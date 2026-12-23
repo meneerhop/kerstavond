@@ -9,7 +9,7 @@ import { DEFAULT_QUESTIONS } from '../content/questions'
 import { TEST_QUESTIONS } from '../content/testquestions'
 import { hasVoice, say, studioSecs, voiceKey } from '../lib/speech'
 import { BONDS, asset, byBondOrder, isOnline, ranked } from '../lib/bonds'
-import { giftStats } from '../lib/gifts'
+import { giftMoment, giftStats } from '../lib/gifts'
 import { sfx, setSoundEnabled, unlockAudio } from '../lib/sound'
 import { Countdown, RankingBoard, Snow, Stage, Toasts } from '../components/common'
 import { Cheque } from '../components/Cheque'
@@ -19,6 +19,8 @@ import { settingsOf } from '../lib/types'
 
 const fade = { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: .6 } }
 
+/** "×2" als iemand met één vraag meer cadeaurechten verdient. */
+const times = (gifts: string[] | undefined, id: string) => { const n = (gifts || []).filter(x => x === id).length; return n > 1 ? `×${n}` : '' }
 const media = (p: string) => p.startsWith('http') ? p : `${import.meta.env.BASE_URL}${p}`
 
 /** Presentator: opgenomen stem als die er is, anders de Nederlandse stem van de browser. */
@@ -173,7 +175,7 @@ export default function TvPage() {
           {st.screen === 'item' && it && <><ItemScreen it={it} players={g.players} now={now} st={st} /><NextUp it={it} now={now} /></>}
           {st.screen === 'round_results' && <RoundResults st={st} players={g.players} />}
           {st.screen === 'gifts' && <Gifts g={g} />}
-          {(st.screen === 'round_results' || st.screen === 'gifts') && st.advance_at && <div className="gplate next-up">{(st.round || 0) >= 8 ? 'EINDSTAND' : 'WE GAAN VERDER'} OVER <b className="goldtext">{Math.max(0, Math.ceil((new Date(st.advance_at).getTime() - now) / 1000))}</b></div>}
+          {st.screen === 'round_results' && st.advance_at && <div className="gplate next-up">{(st.round || 0) >= 8 ? 'EINDSTAND' : 'WE GAAN VERDER'} OVER <b className="goldtext">{Math.max(0, Math.ceil((new Date(st.advance_at).getTime() - now) / 1000))}</b></div>}
           {st.screen === 'end' && <End players={g.players} step={st.endStep || 0} gifts={giftStats(g.players, g.targets, g.rights)} />}
         </motion.div>
       </AnimatePresence>
@@ -374,7 +376,7 @@ function ResultsStrip({ it, players }: { it: LiveItem; players: Player[] }) {
               <div>{p.name.toUpperCase()}</div>
               <div className="txt">{r?.text || (it.kind === 'wager' && r?.wager ? '' : '—')}{r?.wager ? ` inzet ${r.wager}` : ''}</div>
             </div>
-            {it.gifts?.includes(p.id) && <motion.span initial={{ scale: 0 }} animate={{ scale: [0, 1.6, 1] }} style={{ fontSize: 34 }}>🎁</motion.span>}
+            {it.gifts?.includes(p.id) && <motion.span initial={{ scale: 0 }} animate={{ scale: [0, 1.6, 1] }} style={{ fontSize: 34 }}>🎁{times(it.gifts, p.id)}</motion.span>}
             <div className={r?.ok ? 'r-ok' : 'r-bad'}>{r?.ok ? '✓' : '✗'}</div>
             <div style={{ fontSize: 34, minWidth: 54, textAlign: 'right', color: (r?.pts || 0) < 0 ? '#ff8a7a' : '#f1e1a8' }}>{r?.pts ? (r.pts > 0 ? '+' : '') + r.pts : '0'}</div>
           </motion.div>
@@ -476,7 +478,7 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
             <motion.div key={(hero?.id || 'none') + (winner ? 'w' : '') + (it.revealed ? 'r' : '')} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
               style={{ fontSize: 34, color: winner ? '#8fffaa' : '#f1e1a8' }}>
               {it.revealed
-                ? <>{winner && hero ? `${hero.name.toUpperCase()} HEEFT HET GOED!${it.gifts?.includes(hero.id) ? ' +🎁' : ''} ` : ''}ANTWOORD: <span style={{ color: '#fff' }}>{it.correct_text}</span></>
+                ? <>{winner && hero ? `${hero.name.toUpperCase()} HEEFT HET GOED!${it.gifts?.includes(hero.id) ? ` +🎁${times(it.gifts, hero.id)}` : ''} ` : ''}ANTWOORD: <span style={{ color: '#fff' }}>{it.correct_text}</span></>
                 : hero ? <>{hero.name.toUpperCase()} {it.answering === hero.id ? 'GEEFT ANTWOORD…' : 'DRUKTE ALS EERSTE!'}</>
                 : !open ? <>LUISTER NAAR DE VRAAG…</> : <motion.span animate={{ opacity: [.5, 1, .5] }} transition={{ repeat: Infinity, duration: 1.4 }}>DRUK OP DE KNOP!</motion.span>}
             </motion.div>
@@ -617,7 +619,7 @@ function ResultsMini({ it, players }: { it: LiveItem; players: Player[] }) {
             {p.name.toUpperCase()}
             <span style={{ color: r?.ok ? '#8fffaa' : '#ff8a7a', fontSize: 38 }}>{r?.ok ? '✓' : '✗'}</span>
             <span style={{ color: (r?.pts || 0) < 0 ? '#ff8a7a' : '#f1e1a8' }}>{r?.pts ? (r.pts > 0 ? '+' : '') + r.pts : 0}</span>
-            {it.gifts?.includes(p.id) && <motion.span initial={{ scale: 0 }} animate={{ scale: [0, 1.6, 1] }} style={{ fontSize: 38 }}>🎁</motion.span>}
+            {it.gifts?.includes(p.id) && <motion.span initial={{ scale: 0 }} animate={{ scale: [0, 1.6, 1] }} style={{ fontSize: 38 }}>🎁{times(it.gifts, p.id)}</motion.span>}
           </motion.div>
         )
       })}
@@ -657,6 +659,9 @@ function RoundResults({ st, players }: { st: GameState; players: Player[] }) {
 // =====================================================================
 function Gifts({ g }: { g: ReturnType<typeof useGame> }) {
   const s = giftStats(g.players, g.targets, g.rights)
+  const st = g.game!.state as GameState
+  const m = giftMoment(g.rights, st.gift?.at)
+  const busyWith = st.gift && !m.open ? byBondOrder(g.players).filter(p => m.recipients.includes(p.id) && p.answered_seq !== st.item?.seq) : []
   return (
     <>
       <div className="gplate" style={{ position: 'absolute', left: '50%', top: 60, transform: 'translateX(-50%)', padding: '18px 60px', textAlign: 'center', whiteSpace: 'nowrap' }}>
@@ -664,6 +669,9 @@ function Gifts({ g }: { g: ReturnType<typeof useGame> }) {
         <div style={{ fontSize: 28, color: '#cfc3a0', marginTop: 6 }}>{s.unwrapped} VAN DE {s.total} UITGEPAKT · {s.open} RECHT{s.open === 1 ? '' : 'EN'} OPEN</div>
         {s.open > 0 && <div style={{ fontSize: 30, color: '#f1e1a8', marginTop: 6 }}>KIES OP JE TELEFOON: {byBondOrder(g.players).filter(p => s.stats.find(x => x.player.id === p.id)?.openRights).map(p => p.name.toUpperCase()).join(' · ')}</div>}
       </div>
+      {busyWith.length > 0 && <motion.div className="gplate" initial={{ y: 60, opacity: 0, x: '-50%' }} animate={{ y: 0, opacity: 1, x: '-50%' }}
+        style={{ position: 'absolute', left: '50%', bottom: 26, padding: '12px 44px', fontSize: 34, whiteSpace: 'nowrap', zIndex: 6 }}>
+        <span className="goldtext">{busyWith.map(p => p.name.toUpperCase()).join(' & ')}</span> {busyWith.length > 1 ? 'PAKKEN' : 'PAKT'} UIT… KLAAR? MELD HET OP JE TELEFOON</motion.div>}
       <div className="gift-grid">
         {byBondOrder(g.players).map((p, i) => {
           const x = s.stats.find(y => y.player.id === p.id)!
