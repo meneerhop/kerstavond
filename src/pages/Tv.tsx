@@ -10,7 +10,7 @@ import { TEST_QUESTIONS } from '../content/testquestions'
 import { hasVoice, say, studioSecs, voiceKey } from '../lib/speech'
 import { BONDS, BOND_ORDER, asset, byBondOrder, isOnline, ranked } from '../lib/bonds'
 import { giftMoment, giftStats } from '../lib/gifts'
-import { sfx, setSoundEnabled, unlockAudio } from '../lib/sound'
+import { Clip, audioReady, sfx, setSoundEnabled, unlockAudio } from '../lib/sound'
 import { Countdown, RankingBoard, Snow, Stage, Toasts } from '../components/common'
 import { Cheque } from '../components/Cheque'
 import { roundMeta, CARD_INFO } from '../content/rounds'
@@ -26,8 +26,8 @@ const times = (gifts: string[] | undefined, id: string) => { const n = (gifts ||
 const media = (p: string) => p.startsWith('http') ? p : `${import.meta.env.BASE_URL}${p}`
 
 /** Presentator: opgenomen stem als die er is, anders de Nederlandse stem van de browser. */
-let voiceAudio: HTMLAudioElement | null = null
-function hush() { voiceAudio?.pause(); voiceAudio = null; try { speechSynthesis.cancel() } catch { /* niet ondersteund */ } }
+let voice: Clip | null = null
+function hush() { voice?.pause(); voice = null; try { speechSynthesis.cancel() } catch { /* niet ondersteund */ } }
 function speak(text: string) {
   hush()
   if (!text) return
@@ -38,9 +38,8 @@ function speak(text: string) {
     speechSynthesis.speak(u)
   } catch { /* geen stem beschikbaar */ } }
   if (!hasVoice(text)) return browserVoice()
-  voiceAudio = new Audio(cached(media(`media/stem/${voiceKey(text)}.mp3`)))
-  const a = voiceAudio
-  a.play().catch(e => { if (a === voiceAudio && e?.name !== 'AbortError') browserVoice() })   // opname niet te laden
+  voice = new Clip(cached(media(`media/stem/${voiceKey(text)}.mp3`)), browserVoice)   // opname niet te laden: stem van de browser
+  voice.play(0)
 }
 
 /** Hoeveel ms is `key` al hetzelfde? */
@@ -66,7 +65,7 @@ export default function TvPage() {
   useEffect(() => {
     if (test == null) return
     const music = (test ? TEST_QUESTIONS : DEFAULT_QUESTIONS).map(q => q.body.audio).filter((a): a is string => !!a && !a.startsWith('http'))
-    preload([asset('leader.mp4'), ...Object.keys(voices).map(k => media(`media/stem/${k}.mp3`)), ...music.map(media)])
+    preload([asset('leader.mp4'), asset('leader.mp3'), ...Object.keys(voices).map(k => media(`media/stem/${k}.mp3`)), ...music.map(media)])
   }, [test])
 
   // ---------- geluid bij overgangen ----------
@@ -170,6 +169,8 @@ export default function TvPage() {
   const want3d = settings.studio3d && !flat
   useEffect(() => { if (!want3d) { setReady(false); setArrived('') } }, [want3d])
   const view3d = want3d && ready
+  const [late, setLate] = useState(false)          // studio nog niet klaar: dan maar even zonder
+  useEffect(() => { if (!started) return; const t = setTimeout(() => setLate(true), 15000); return () => clearTimeout(t) }, [started])
   const open0 = !it0?.open_at || now >= new Date(it0.open_at).getTime()
   const sceneFor = useSince(`${st?.screen}|${st?.round}|${it0?.seq}|${it0?.revealed}|${it0?.phase === 'wager'}|${st?.endStep}`, now)
   const cast = byBondOrder(g.players)
@@ -227,26 +228,35 @@ export default function TvPage() {
     return base
   })
 
-  if (!started) return (
+  // de studio wordt al klaargezet achter het startscherm; pas tonen als hij er staat (hooguit 15 seconden wachten)
+  const loading = want3d && !ready && !late && st?.screen !== 'item'
+  const cover = !started ? (
     <div className="tv-start">
       <img src={asset('logo-bondgenoten.jpg')} style={{ width: 520 }} />
       <div className="muted">Spelcode {code}</div>
       <button onClick={() => { unlockAudio(); setStarted(true); document.documentElement.requestFullscreen?.().catch(() => {}) }}>
         ▶ Start tv-scherm (volledig scherm + geluid)
       </button>
+      <div className="muted" style={{ height: 24 }}>{g.game && (want3d && !ready ? 'De studio wordt klaargezet…' : 'De studio staat klaar')}</div>
     </div>
-  )
-  if (!g.game || !st) return <Stage dark><div className="layer center title-s">{g.error || 'Laden…'}</div></Stage>
+  ) : loading ? (
+    <div className="tv-start"><img src={asset('logo-bondgenoten.jpg')} style={{ width: 620 }} /><div className="muted">De studio wordt klaargezet…</div></div>
+  ) : !audioReady() ? (
+    <button className="no-sound" onClick={unlockAudio}>🔇 Klik hier voor geluid</button>
+  ) : null
+  if (!g.game || !st) return <>{!started && cover}<Stage dark><div className="layer center title-s">{g.error || 'Laden…'}</div></Stage></>
+  const live = started && !loading
 
   const it = st.item
   const showMoment = moment && st.screen !== 'item' && st.screen !== 'intro' && (!view3d || atTree)
-  return (
+  return (<>
+    {cover}
     <Stage dark={st.screen === 'intro' || view3d} className={(view3d ? ' in3d' : '') + (led ? ' led' : '') + (st.screen === 'item' || st.screen === 'round_intro' || view3d && atTree ? ' hasbar' : '') + (view3d && atTree ? ' attree' : '')}>
       {want3d && <StudioView shot={shot} desks={deskStates} led={ledContent} ambience={ambience} covered={(led && view3d) || (st.screen === 'intro' && (introPh.ph === 'video' || introPh.ph === 'title'))} onArrive={setArrived} onReady={() => setReady(true)} onFail={() => { setReady(false); setFlat(true) }} />}
       {(view3d || st.screen === 'item') && <div className="led-bg" style={{ opacity: led ? 1 : 0 }}>{st.screen === 'item' && (view3d || it?.kind !== 'buzzer') && <div className="led-panel" />}</div>}
-      {st.screen !== 'intro' && led && <Snow />}
+      {live && st.screen !== 'intro' && led && <Snow />}
       <AnimatePresence mode="wait">
-        <motion.div key={st.screen + (st.screen === 'item' ? '-' + it?.seq : st.screen === 'round_intro' ? '-' + st.round : st.screen === 'intro' ? '-' + st.intro : '')} className="layer" {...fade}>
+        {live && <motion.div key={st.screen + (st.screen === 'item' ? '-' + it?.seq : st.screen === 'round_intro' ? '-' + st.round : st.screen === 'intro' ? '-' + st.intro : '')} className="layer" {...fade}>
           {st.screen === 'lobby' && <Lobby view3d={view3d} code={g.game.code} players={g.players} now={now} />}
           {st.screen === 'intro' && <Intro key={st.intro || 0} view3d={view3d} onPhase={setIntroPh} players={g.players} presenter={settings.presenter} />}
           {st.screen === 'ranking' && led && <RankingBoard players={g.players} />}
@@ -256,7 +266,7 @@ export default function TvPage() {
           {st.screen === 'gifts' && led && <Gifts g={g} />}
           {st.screen === 'round_results' && st.advance_at && <div className="gplate next-up">{(st.round || 0) >= 8 ? 'EINDSTAND' : 'WE GAAN VERDER'} OVER <b className="goldtext">{Math.max(0, Math.ceil((new Date(st.advance_at).getTime() - now) / 1000))}</b></div>}
           {st.screen === 'end' && <End led={led} spotlight={view3d && winnerNow && sceneFor < 8000} players={g.players} step={st.endStep || 0} gifts={giftStats(g.players, g.targets, g.rights)} />}
-        </motion.div>
+        </motion.div>}
       </AnimatePresence>
       <AnimatePresence>{tense && <motion.div key="tense" className="tense" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .5 }} />}</AnimatePresence>
       {view3d && atTree && !showMoment && st.screen === 'gifts' && <TreeWait g={g} />}
@@ -267,7 +277,7 @@ export default function TvPage() {
       {settings.test && <div style={{ position: 'absolute', top: 14, right: 18, zIndex: 50, fontSize: 24, background: '#c26a00', padding: '6px 16px', borderRadius: 8 }}>TEST</div>}
       {!g.online && <div style={{ position: 'absolute', top: 16, right: 20, zIndex: 50, fontSize: 22, background: '#5a1a12', padding: '8px 14px', borderRadius: 8 }}>Verbinding herstellen…</div>}
     </Stage>
-  )
+  </>)
 }
 
 // =====================================================================
@@ -329,20 +339,28 @@ function Intro({ players, presenter, view3d, onPhase }: { view3d: boolean; onPha
   const vid = useRef<HTMLVideoElement>(null)
   const video = useMemo(() => cached(asset('leader.mp4')), [])   // niet wisselen tijdens het afspelen
   const order = byBondOrder(players)
+  useEffect(() => {   // welkom en namen alvast klaarzetten
+    if (presenter) for (const t of [say.welcome, ...order.map(p => say.player(p.name, BOND_ORDER.indexOf(p.bond)))]) if (hasVoice(t)) new Clip(cached(media(`media/stem/${voiceKey(t)}.mp3`)))
+  }, [order.length]) // eslint-disable-line
   useEffect(() => () => hush(), [])   // opnieuw gestart of door naar het spel: presentator stil
   useEffect(() => { onPhase({ ph, bi }) }, [ph, bi]) // eslint-disable-line
   useEffect(() => {
     if (ph === 'video') {
       const v = vid.current, start = Date.now(); let last = -1, stuck = 0
-      const go = () => v?.play().catch(e => { if (e?.name === 'NotAllowedError' && v) { v.muted = true; v.play().catch(() => {}) } })
+      const snd = new Clip(cached(asset('leader.mp3')))
+      if (v) v.muted = true   // beeld zonder geluid mag altijd; het geluid loopt apart mee
+      const go = () => v?.play().catch(() => {})
+      const sync = () => { if (v && !v.paused && !v.ended && Math.abs(snd.time - v.currentTime) > .25) snd.play(v.currentTime + .02) }
+      const on = () => snd.play(Math.max(.001, v!.currentTime)), off = () => snd.pause()
+      v?.addEventListener('playing', on); v?.addEventListener('pause', off); v?.addEventListener('waiting', off)
       go()
       // loopt de leader niet? Nog eens proberen, en na 8 seconden stilstand verder met de studio
       const t = setInterval(() => {
         if (!v || v.error || Date.now() - start > 60000) return setPh('studio')
-        if (v.currentTime > last + .05) { last = v.currentTime; stuck = 0; return }
+        if (v.currentTime > last + .05) { last = v.currentTime; stuck = 0; sync(); return }
         if (++stuck >= 8) setPh('studio'); else if (v.paused && !v.ended) go()
       }, 1000)
-      return () => clearInterval(t)
+      return () => { clearInterval(t); v?.removeEventListener('playing', on); v?.removeEventListener('pause', off); v?.removeEventListener('waiting', off); snd.pause() }
     }
     if (ph === 'studio') {
       sfx('whoosh'); if (presenter) speak(say.welcome)
@@ -362,7 +380,7 @@ function Intro({ players, presenter, view3d, onPhase }: { view3d: boolean; onPha
     <AnimatePresence mode="wait">
       {ph === 'video' && (
         <motion.div key="v" className="layer" {...fade} style={{ background: '#000' }}>
-          <video ref={vid} src={video} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline onEnded={() => setPh('studio')} />
+          <video ref={vid} src={video} style={{ width: '100%', height: '100%', objectFit: 'cover' }} muted playsInline onEnded={() => setPh('studio')} />
         </motion.div>
       )}
       {ph === 'studio' && (
@@ -510,19 +528,19 @@ function ResultsStrip({ it, players }: { it: LiveItem; players: Player[] }) {
 }
 
 function ItemScreen({ it, players, now, st, led, view3d }: { led: boolean; view3d: boolean; it: LiveItem; players: Player[]; now: number; st: GameState }) {
-  const audio = useRef<HTMLAudioElement>(null)
+  const audio = useRef<Clip | null>(null)
   // zolang de presentator voorleest: nog geen antwoorden, timer of muziek
   const open = !it.open_at || now >= new Date(it.open_at).getTime()
   const playing = useRef<number | null>(null)
   const song = useMemo(() => it.audio ? (it.audio.startsWith('http') ? it.audio : cached(media(it.audio))) : undefined, [it.audio])
+  useEffect(() => { audio.current = song && it.kind === 'music' ? new Clip(song) : null; return () => { audio.current?.pause(); audio.current = null } }, [song, it.kind])
   useEffect(() => {
     const a = audio.current
     if (!a || it.kind !== 'music' || !it.play) return
     if (!open) playing.current = null                       // wordt (opnieuw) voorgelezen: straks vanaf het begin
     const again = playing.current !== it.play               // nieuw fragment, of 'Fragment opnieuw'
     if (!open || st.paused || (it.revealed && !again)) { a.pause(); return }
-    if (again) { playing.current = it.play; a.currentTime = 0 }
-    a.play().catch(() => {})
+    if (again) { playing.current = it.play; a.play(0) } else a.play()
   }, [it.play, it.kind, it.revealed, open, st.paused])
   const onTick = useCallback((s: number) => { if (s <= 5 && s > 0) sfx(s <= 3 ? 'tickHigh' : 'tick') }, [])
   const timer = !open ? <Listening /> : !st.paused && <Countdown endsAt={it.ends_at} duration={it.duration} fast={it.fast} now={now} onTick={onTick} />
@@ -667,7 +685,6 @@ function ItemScreen({ it, players, now, st, led, view3d }: { led: boolean; view3
   const shown = it.revealed ? (it.hints?.length || 0) : (it.hints_shown || 1)
   return (
     <>
-      {it.kind === 'music' && <audio ref={audio} src={song} preload="auto" />}
       <AnimatePresence>
         {led && <motion.div key="led" className="layer" {...(view3d ? ledFade : {})}>
           <Corners it={it} players={players} />

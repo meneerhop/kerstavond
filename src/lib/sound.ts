@@ -13,6 +13,48 @@ export function unlockAudio() {
 }
 export const audioReady = () => !!ctx && ctx.state === 'running'
 
+/** Geluidsbestand (stem, leader, muziek) via dezelfde geluidsmotor als de effecten. Die is met de klik op
+ *  'Start tv-scherm' ontgrendeld, dus de browser kan het afspelen niet meer tegenhouden. */
+const buffers = new Map<string, Promise<AudioBuffer>>()
+function load(url: string) {
+  let p = buffers.get(url)
+  if (!p) {
+    p = fetch(url).then(r => { if (!r.ok) throw new Error('geluid ' + r.status); return r.arrayBuffer() }).then(b => ctx!.decodeAudioData(b))
+    buffers.set(url, p); p.catch(() => buffers.delete(url))
+    if (buffers.size > 12) buffers.delete(buffers.keys().next().value!)   // geheugen beperkt houden
+  }
+  return p
+}
+export class Clip {
+  private src: AudioBufferSourceNode | null = null
+  private el: HTMLAudioElement | null = null
+  private run = 0; private from = 0; private at = 0
+  constructor(private url: string, private onFail?: () => void) { if (ctx) load(url).catch(() => {}) }
+  /** Waar zijn we (seconden)? */
+  get time() { return this.src && ctx ? ctx.currentTime - this.at + this.from : this.el ? this.el.currentTime : this.from }
+  async play(from = this.time) {
+    const run = ++this.run; this.halt(); this.from = from
+    const asked = performance.now()
+    try {
+      unlockAudio(); const b = await load(this.url)
+      if (run !== this.run) return
+      const s = ctx!.createBufferSource(); s.buffer = b; s.connect(ctx!.destination)
+      const late = (performance.now() - asked) / 1000; if (from > 0) this.from = from + late   // laden kostte tijd: inhalen
+      if (this.from >= b.duration) return
+      this.at = ctx!.currentTime; s.start(0, this.from); this.src = s
+      const log = (window as any).__v as unknown[] | undefined, naam = (this.url.split('#')[1] || this.url).split('/').slice(-2).join('/')   // alleen voor de testtools
+      log?.push([Date.now(), naam])
+      s.onended = () => { if (this.src === s) { this.src = null; log?.push([Date.now(), 'KLAAR ' + naam]) } }
+    } catch {
+      if (run !== this.run) return
+      const a = this.el = new Audio(this.url); a.currentTime = from   // bijv. een muzieklink van een andere site
+      a.play().catch(() => { if (run === this.run) this.onFail?.() })
+    }
+  }
+  private halt() { const s = this.src; this.src = null; try { s?.stop() } catch { /* al klaar */ } this.el?.pause(); this.el = null }
+  pause() { const t = this.time; this.run++; this.halt(); this.from = t }
+}
+
 function tone(freq: number, start: number, dur: number, type: OscillatorType = 'sine', vol = 0.3, slideTo?: number) {
   if (!ctx || !master) return
   const t = ctx.currentTime + start

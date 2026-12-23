@@ -108,7 +108,7 @@ export class Studio {
   private shot: Shot = { kind: 'wide' }
   private move = { from: new THREE.Vector3(), fromT: new THREE.Vector3(), fromF: FOV, at: 0, dur: 0, arrived: true }
   private pos = new THREE.Vector3(); private tgt = new THREE.Vector3(); private fov = FOV
-  private level = 3
+  private level = 3; private drawn = 0; private keyL!: THREE.SpotLight
   private frames: number[] = []
   private idle = false    // ledwand beeldvullend en afgedekt: niet tekenen
   onArrive?: (s: Shot) => void
@@ -242,7 +242,7 @@ export class Studio {
     // licht
     const hemi = new THREE.HemisphereLight('#ffd9b0', '#2a1c12', .32); s.add(hemi)
     const key = new THREE.SpotLight('#ffe6c8', 105, 22, .72, .6, 1.7); key.position.set(-1.6, 6.7, .6); key.target.position.set(4.6, .8, -.5); s.add(key, key.target)
-    key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -.0006; key.shadow.normalBias = .03; key.shadow.camera.near = 3; key.shadow.camera.far = 16
+    this.keyL = key; key.castShadow = true; key.shadow.autoUpdate = false; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -.0006; key.shadow.normalBias = .03; key.shadow.camera.near = 3; key.shadow.camera.far = 16
     const back = new THREE.SpotLight('#9fb4ff', 90, 14, .8, .8, 1.6); back.position.set(6.3, 6.6, -.5); back.target.position.set(4.2, 1, -.5); s.add(back, back.target)
     const warm = new THREE.PointLight('#ff9b3d', 13, 9, 1.7); warm.position.set(0, 3.9, -3.4); s.add(warm)
     const wallL = new THREE.PointLight('#ffb25c', 9, 9, 1.6); wallL.position.set(-.4, 3.4, -5.2); s.add(wallL)
@@ -502,7 +502,7 @@ export class Studio {
       const on = st.blink ? .55 + .45 * Math.sin(s * 9) : 1
       d.strip.color.set(st.strip || (this.amb.mode === 'finale' || this.amb.mode === 'winner' ? '#ffcf7d' : '#ffffff')).multiplyScalar((st.out ? .45 : this.amb.mode === 'winner' ? (this.amb.spot === i ? 1.9 : .12) : 1.3) * on)
     })
-    if (this.shot.kind === 'tree' || this.shot.kind === 'wide' || this.shot.kind === 'fly') { moveDogs(this.dogs, s); if (this.level >= 1) this.treeSun.shadow.needsUpdate = true }
+    if (this.shot.kind === 'tree' || this.shot.kind === 'wide' || this.shot.kind === 'fly') { moveDogs(this.dogs, s); if (this.shot.kind === 'tree' && this.level >= 2) this.treeSun.shadow.needsUpdate = true }
     this.twinkle.forEach((p, i) => { (p.material as THREE.PointsMaterial).opacity = .62 + .38 * Math.sin(s * 1.7 + i * Math.PI) })
   }
 
@@ -512,25 +512,29 @@ export class Studio {
     const t = performance.now()
     if (this.idle && this.move.arrived) { this.last = t; this.frames = []; return }
     this.light(t, Math.min(200, t - this.last)); this.frame(t)
-    if (this.composer && this.level >= 2) this.composer.render(); else this.renderer.render(this.scene, this.cam)
+    if (++this.drawn <= 4) this.keyL.shadow.needsUpdate = this.treeSun.shadow.needsUpdate = true   // decor en desks staan stil: schaduw maar één keer nodig
+    if (this.composer && this.level >= 3) this.composer.render(); else this.renderer.render(this.scene, this.cam)
     this.watch(t - this.last); this.last = t
   }
   /** Houdt de snelheid in de gaten: eerst minder mooi, en als dat niet genoeg is terug naar het gewone beeld. */
   private watch(dt: number) {
-    if (this.force || dt > 1500 || document.hidden || performance.now() - this.t0 < 1500) return
-    this.frames.push(dt); if (this.frames.length < 40 && this.frames.reduce((a, b) => a + b, 0) < 4000) return
+    if (this.force || document.hidden || performance.now() - this.t0 < 1500) return
+    this.frames.push(dt); if (this.frames.length < 6 || this.frames.length < 40 && this.frames.reduce((a, b) => a + b, 0) < 4000) return
     const avg = this.frames.sort((a, b) => a - b)[Math.floor(this.frames.length / 2)]; this.frames = []
-    if (avg < 30) return
-    if (this.level > 0) { this.level = avg > 80 ? 0 : this.level - 1; this.quality() } else if (avg > 70) { this.disposed = true; this.onSlow?.() }
+    if (avg > 350) { this.disposed = true; this.onSlow?.(); return }   // geen bruikbare videokaart
+    if (avg < 45) return   // 25 of 30 beelden per seconde is op veel tv's gewoon normaal
+    if (this.level > 0) { this.level = Math.max(0, this.level - (avg > 90 ? 2 : 1)); this.quality() } else if (avg > 90) { this.disposed = true; this.onSlow?.() }
   }
   private quality() {
     if (this.mirror) this.mirror.visible = this.level >= 2
-    if (this.level < 1) { this.renderer.shadowMap.autoUpdate = false }
+    this.drawn = 0
     this.resize()
   }
   resize() {
-    const w = 1920, h = 1080, box = this.canvas.getBoundingClientRect()
-    const px = Math.min(w, box.width * Math.min(window.devicePixelRatio || 1, 1.5)) || w, f = [.45, .6, .75, 1][this.level]
+    // Uit het venster rekenen, niet uit het canvas: dat wordt bij 'volledig scherm' pas ná deze melding groter.
+    // Altijd scherp: bij een trage computer vervallen eerst gloed, spiegeling en schaduw, niet de scherpte.
+    const w = 1920, h = 1080, dpr = window.devicePixelRatio || 1
+    const px = Math.min(w, Math.max(1440, w * Math.min(window.innerWidth / w, window.innerHeight / h) * dpr)), f = this.level ? 1 : .8
     this.renderer.setPixelRatio(1); this.renderer.setSize(Math.round(px * f), Math.round(px * f * h / w), false)
     this.composer?.setPixelRatio(1); this.composer?.setSize(Math.round(px * f), Math.round(px * f * h / w))
   }
