@@ -53,7 +53,8 @@ npm run dev               # opent op http://localhost:5173 (ook bereikbaar vanaf
 7. **Daarna loopt alles vanzelf**: presentator → antwoorden → uitslag → volgende vraag → rondeuitslag → cadeaus → volgende ronde → eindshow. Laat het dashboard open staan op **één** laptop (het mag achter een ander venster).
 8. Een goed antwoord kan een **cadeaurecht** opleveren, verdeeld over de hele avond (bij veel cadeaus soms 2 of 3 tegelijk). Na ongeveer 5 vragen en aan het einde van de ronde volgt een **cadeaumoment**: wie rechten heeft, kiest op zijn telefoon voor wie hij een cadeau pakt. Wie iets krijgt, pakt uit en drukt op **✅ Alles uitgepakt, verder!** Pas dan gaat het spel door. Waren er weinig goede antwoorden, dan krijgen de spelers met de minste rechten er een troostcadeau bij, zodat er nooit een berg ineens ligt. Vergeet iemand dat, dan verschijnt na 90 seconden bij iedereen **Toch verder gaan**. Bij Instellingen stel je in na hoeveel vragen er een cadeaumoment komt (0 = alleen na de ronde).
 9. Telefoons, tv en laptop blijven vanzelf aan zolang de pagina open en in beeld is. Zet voor de zekerheid de energiebesparing van de laptop uit en sluit de lader aan.
-10. Ingrijpen kan altijd: **✋ Wacht even**, **⏸ Pauze**, **⏭ Volgende**, of punten corrigeren bij **Deelnemers**. Tijden en automatische functies staan bij **Instellingen**.
+10. **3D-studio op tv**: de camera kijkt vóór een ronde naar de desks, bij een vraag naar de ledwand en zoomt bij de buzzer in op wie drukt. Hapert het beeld, dan maakt de tv het vanzelf eenvoudiger en schakelt zo nodig terug naar het gewone beeld. Zelf wisselen: druk op de tv-pagina op toets **3**, of zet het uit bij Instellingen. Cadeaus worden gepakt bij de kerstboom, waar Binkie, Jax en Ozzy op wacht zitten. Het licht speelt mee met de buzzer, de laatste 5 seconden, de finale en de winnaar.
+11. Ingrijpen kan altijd: **✋ Wacht even**, **⏸ Pauze**, **⏭ Volgende**, of punten corrigeren bij **Deelnemers**. Tijden en automatische functies staan bij **Instellingen**.
 
 **Speel je zelf mee?** Het dashboard verbergt standaard de antwoorden (ze zijn wazig, en je klikt erop om ze te tonen). Laat bij twijfel iemand anders meekijken bij het "wissel"-knopje voor goed/fout.
 
@@ -119,6 +120,8 @@ src/pages/Tv.tsx           alle tv-schermen
 src/pages/Host.tsx         quizmasterdashboard (6 tabbladen)
 src/pages/Play.tsx         telefooncontroller
 src/lib/speech.ts          presentator: teksten en voorleestijden (opnames in public/media/stem)
+src/studio/scene.ts        de 3D-studio: decor, licht, desks en camera
+src/studio/dogs.ts         Binkie, Jax en Ozzy als 3D-figuren
 src/lib/preload.ts         tv haalt video, stem en muziek vooraf binnen
 src/lib/engine.ts          spelverloop: vragen starten, nakijken, punten, buzzer, opdrachten
 src/lib/sound.ts           geluidseffecten (live gegenereerd, geen bestanden nodig)

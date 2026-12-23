@@ -15,7 +15,7 @@ await speel(); await w(s=>s.item.index===1&&!s.item.revealed); await geef('John'
 let s1=await w(s=>s.screen==='gifts'); if(!s1.gift.mid)errs.push('niet tussendoor'); log('cadeaumoment na vraag',q2.num,'van',q2.count)
 // iedereen met een recht kiest Diana, Diana kiest John
 const opSpel=async(p,w)=>{const t=await p.locator('.ph-tabs .on').innerText();if(!/spel/i.test(t))errs.push('telefoon blijft op '+t+' '+w)}
-if(!/cadeaus/i.test(await ph[0].locator('.ph-tabs .on').innerText()))errs.push('John niet naar Cadeaus')
+await sleep(1500);if(!/cadeaus/i.test(await ph[0].locator('.ph-tabs .on').innerText()))errs.push('John niet naar Cadeaus')
 const kies=async()=>{for(let k=0;k<8;k++)for(const [i,p] of ph.entries()){const b=p.locator('.ph-card .ph-btn:not([disabled])').filter({hasText:i===1?/JOHN/:/DIANA/});if(await b.count())await b.first().click().catch(()=>{});await sleep(150)}}
 await kies(); await sleep(1500); await ph[1].screenshot({path:'shots/uitpak-telefoon.png'})
 if(!await ph[1].getByRole('button',{name:/Alles uitgepakt/}).count())errs.push('Diana ziet geen knop'); if(await ph[1].getByText('Toch verder').count())errs.push('toch verder te vroeg')

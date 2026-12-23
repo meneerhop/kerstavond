@@ -150,6 +150,7 @@ export interface Settings {
   presenter: boolean              // vragen voorlezen op tv
   buzzAuto: boolean               // buzzer: antwoord typen en automatisch nakijken
   giftBreak: number               // na zoveel sec mag iedereen op 'Toch verder' drukken als iemand 'Klaar' vergeet
+  studio3d: boolean               // tv: 3D-studio met bewegende camera
   giftEvery: number               // tussendoor een cadeaumoment na ongeveer zoveel vragen (0 = alleen na de ronde)
   autoNext: number                // sec na het antwoord automatisch verder (0 = handmatig)
 }
@@ -179,6 +180,7 @@ export const DEFAULT_SETTINGS: Settings = {
   buzzAuto: true,
   giftBreak: 90,
   giftEvery: 5,
+  studio3d: true,
   autoNext: 8,
 }
 

@@ -1,3 +1,6 @@
+@font-face { font-family: Barlow; font-weight: 500; font-display: swap; src: url('./fonts/barlow-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: Barlow; font-weight: 600; font-display: swap; src: url('./fonts/barlow-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: Barlow; font-weight: 700; font-display: swap; src: url('./fonts/barlow-latin-700-normal.woff2') format('woff2'); }
 :root {
   --gold: #c9b37a;
   --gold-hi: #efe2b0;
@@ -8,7 +11,7 @@
   --line: #2c2c2c;
   --ok: #2fbf5b;
   --bad: #e0402b;
-  --font: "Helvetica Neue", Helvetica, Arial, "Nimbus Sans", sans-serif;
+  --font: "Barlow", "Helvetica Neue", Helvetica, Arial, "Nimbus Sans", sans-serif;
 }
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
@@ -372,3 +375,71 @@ input, select, textarea { font-family: inherit; }
 .next-up { position: absolute; right: 80px; top: 60px; z-index: 5; padding: 12px 28px; font-size: 30px; font-variant-numeric: tabular-nums; }
 .listening { position: absolute; left: 80px; bottom: 60px; display: flex; align-items: center; gap: 22px; padding: 16px 32px; font-size: 34px; }
 .buzz-clock { position: absolute; right: 100px; top: 178px; width: 120px; height: 120px; border-radius: 50%; border: 8px solid #cdae6a; background: rgba(0,0,0,.8); display: flex; align-items: center; justify-content: center; font-size: 56px; font-variant-numeric: tabular-nums; z-index: 4; }
+
+
+/* ------------------------------------------------------------------ */
+/*  TV-OPMAAK ALS IN DE SHOW: ledwand, vraagbalk, scores in de hoeken  */
+/* ------------------------------------------------------------------ */
+.tv-root { --metal: linear-gradient(140deg, #f3ead0 0%, #8f8467 22%, #cfc4a2 45%, #7d735a 68%, #e6dcbd 100%); }
+.stage.in3d::before { opacity: 0; }
+.stage.in3d.led::before { opacity: .07; }
+.led-bg { position: absolute; inset: 0; z-index: 0; background: var(--brick) center / cover; transition: opacity .45s; pointer-events: none; }
+.led-panel { position: absolute; left: 226px; top: 66px; width: 1468px; height: 948px; border: 5px solid #b7ab8c;
+  background: radial-gradient(ellipse 1000px 700px at 50% 38%, #3a3a39, #141414); box-shadow: 0 14px 40px rgba(0,0,0,.55), inset 0 0 0 2px rgba(0,0,0,.6); }
+/* dun champagnekleurig metalen randje in plaats van de dikke gouden lijst */
+.tv-root .gplate { border: 5px solid transparent; border-image: none; border-radius: 14px;
+  background: linear-gradient(180deg, #3b3a39, #232322) padding-box, var(--metal) border-box; box-shadow: 0 10px 26px rgba(0,0,0,.6), inset 0 0 0 2px rgba(0,0,0,.45); }
+.q-bar { position: absolute; left: 84px; right: 84px; bottom: 40px; height: 172px; z-index: 6; display: flex; align-items: center; justify-content: center; text-align: center; padding: 10px 60px;
+  line-height: 1.1; color: #fff; text-shadow: 0 3px 6px rgba(0,0,0,.75); letter-spacing: .01em; }
+.q-bar small { display: block; font-size: 28px; color: #cfc6ab; margin-bottom: 4px; letter-spacing: .06em; }
+.q-bar.explain { height: 236px; justify-content: flex-start; gap: 60px; text-align: left; padding: 10px 56px; }
+.q-bar.explain .rname { flex: none; font-size: 84px; line-height: 1; }
+.q-bar.explain .rname small { font-size: 34px; margin-bottom: 8px; }
+.q-bar.explain .lines { font-size: 38px; display: grid; gap: 10px; font-weight: 600; border-left: 3px solid #8f8467; padding-left: 44px; }
+.corner { position: absolute; display: flex; align-items: center; z-index: 5; }
+.corner.l { left: 104px; } .corner.r { right: 104px; flex-direction: row-reverse; }
+.corner.t { top: 48px; } .corner.b { top: 226px; }
+.corner .lg { width: 158px; height: 158px; padding: 0; overflow: hidden; z-index: 2; border-radius: 10px; }
+.corner .lg img { width: 100%; height: 100%; display: block; }
+.corner .sc { width: 142px; height: 122px; display: flex; align-items: center; justify-content: center; font-size: 76px; border-radius: 8px; }
+.corner.l .sc { margin-left: -8px; } .corner.r .sc { margin-right: -8px; }
+.corner .tag { font-size: 30px; padding: 6px 16px; border-radius: 8px; background: #111; border: 2px solid #b7ab8c; white-space: nowrap; margin: 0 14px; }
+.corner.on .lg, .corner.on .sc { box-shadow: 0 0 0 3px #f1e1a8, 0 0 34px rgba(255,225,140,.75); }
+.corner.ok .tag { background: #14602d; border-color: #8fffaa; } .corner.bad .tag { background: #6b1c12; border-color: #ff8a7a; }
+.q-top { position: absolute; left: 620px; right: 620px; top: 96px; text-align: center; z-index: 4; }
+.q-round { font-size: 32px; white-space: nowrap; color: #e9e4d4; } .q-cat { font-size: 27px; color: #cfc6ab; margin-top: 6px; text-transform: uppercase; }
+.q-timer { position: relative; height: 180px; margin-top: 14px; }
+.q-timer .timer { left: 50%; bottom: auto; top: 0; margin-left: -85px; }
+.q-timer .listening { left: 50%; bottom: auto; top: 40px; transform: translateX(-50%); white-space: nowrap; }
+.q-mid { position: absolute; left: 290px; right: 290px; top: 440px; height: 380px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 40px; font-size: 44px; color: #e9e4d4; }
+.tv-root .opts { left: 290px; right: 290px; top: 442px; gap: 24px 28px; }
+.tv-root .opt { height: 178px; font-size: 52px; }
+.tv-root .opt.right { background: linear-gradient(180deg, #1f8a42, #0f5527) padding-box, linear-gradient(140deg, #d9ffe3, #4fd37c) border-box; box-shadow: 0 0 44px rgba(80,255,140,.45); }
+.tv-root .hints { left: 290px; right: 290px; top: 408px; gap: 9px; }
+.tv-root .hint { height: 80px; padding: 0 26px; font-size: 36px; }
+.tv-root .led-panel ~ .correct-banner, .tv-root .correct-banner { top: 440px; }
+.tv-root .results-strip { left: 262px; right: 262px; bottom: 236px; gap: 12px; }
+.tv-root .board { left: 300px; right: 300px; top: 170px; gap: 18px; } .tv-root .tile { height: 180px; }
+.led .next-up { right: auto; left: 50%; top: 214px; transform: translateX(-50%); }
+.next-up { white-space: nowrap; }
+.buzz-line { position: absolute; left: 50%; top: 44px; z-index: 6; display: flex; align-items: center; gap: 26px; padding: 14px 40px; font-size: 54px; white-space: nowrap; }
+.buzz-line img { width: 84px; height: 84px; border-radius: 8px; }
+.buzz-line b { min-width: 92px; height: 84px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: #0f1112; border: 3px solid #b7ab8c; font-variant-numeric: tabular-nums; } .buzz-line b.low { color: #ff6a55; border-color: #ff6a55; }
+.name-plate { position: absolute; left: 84px; bottom: 60px; display: flex; align-items: center; gap: 34px; padding: 18px 60px 18px 18px; }
+.name-plate img { width: 170px; height: 170px; border-radius: 8px; }
+.tv-root .opt.wrong { opacity: 1; filter: brightness(.5) grayscale(.6); }
+.in3d:not(.led) .next-up { top: 168px; right: 60px; }
+.stage.hasbar .toasts { bottom: 300px; }
+.tv-root .rchip { font-size: 25px; padding: 8px 12px; gap: 8px; } .tv-root .rchip > div:last-child { min-width: 30px !important; }
+
+/* laatste 5 seconden: het beeld wordt donkerder en klopt mee */
+.tense { position: absolute; inset: 0; z-index: 4; pointer-events: none; background: radial-gradient(ellipse at center, transparent 48%, rgba(90,8,0,.62) 100%); animation: tense 1.25s ease-in-out infinite; }
+@keyframes tense { 50% { filter: opacity(.45); } }
+.tree-bar { height: 236px; gap: 40px; font-size: 62px; padding: 10px 40px; }
+.tface { width: 190px; height: 190px; flex: none; border-radius: 12px; border: 5px solid; overflow: hidden; position: relative; background: linear-gradient(180deg, #3a3a3a, #151515); }
+.tface img { position: absolute; left: 50%; top: 6%; width: 96%; transform: translateX(-50%); }
+.dogs-tag { position: absolute; left: 60px; top: 48px; z-index: 6; padding: 14px 34px; font-size: 32px; }
+.winner-line { position: absolute; left: 50%; bottom: 60px; z-index: 6; padding: 20px 90px; text-align: center; white-space: nowrap; font-size: 118px; line-height: 1; }
+.winner-line small { display: block; font-size: 34px; letter-spacing: .14em; color: #f1e1a8; margin-bottom: 12px; }
+.winner-line div { display: flex; align-items: center; justify-content: center; gap: 36px; } .winner-line img { width: 116px; height: 116px; border-radius: 10px; }
+.stage.hasbar.attree .toasts { bottom: auto; top: 130px; left: auto; right: 48px; transform: none; align-items: flex-end; }

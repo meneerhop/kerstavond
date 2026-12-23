@@ -5,7 +5,7 @@ import type { Player } from '../lib/types'
 import { asset } from '../lib/bonds'
 
 /** 1920×1080 podium dat altijd passend op het scherm wordt geschaald. */
-export function Stage({ children, dark }: { children: ReactNode; dark?: boolean }) {
+export function Stage({ children, dark, className = '' }: { children: ReactNode; dark?: boolean; className?: string }) {
   const [s, setS] = useState(1)
   useLayoutEffect(() => {
     const f = () => setS(Math.min(window.innerWidth / 1920, window.innerHeight / 1080))
@@ -13,7 +13,7 @@ export function Stage({ children, dark }: { children: ReactNode; dark?: boolean 
   }, [])
   return (
     <div className="tv-root">
-      <div className={'stage' + (dark ? ' dark' : '')} style={{ transform: `scale(${s}) translate(-50%, -50%)` }}>{children}</div>
+      <div className={'stage' + (dark ? ' dark' : '') + className} style={{ transform: `scale(${s}) translate(-50%, -50%)` }}>{children}</div>
     </div>
   )
 }

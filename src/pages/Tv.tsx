@@ -16,6 +16,8 @@ import { Cheque } from '../components/Cheque'
 import { roundMeta, CARD_INFO } from '../content/rounds'
 import type { GameState, LiveItem, Player } from '../lib/types'
 import { settingsOf } from '../lib/types'
+import { StudioView } from '../studio/StudioView'
+import type { Ambience, DeskState, LedContent, Shot } from '../studio/scene'
 
 const fade = { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: .6 } }
 
@@ -40,6 +42,15 @@ function speak(text: string) {
   const a = voiceAudio
   a.play().catch(e => { if (a === voiceAudio && e?.name !== 'AbortError') browserVoice() })   // opname niet te laden
 }
+
+/** Hoeveel ms is `key` al hetzelfde? */
+function useSince(key: string, now: number) {
+  const r = useRef({ key, at: now })
+  if (r.current.key !== key) r.current = { key, at: now }
+  return now - r.current.at
+}
+type IntroPh = { ph: 'video' | 'studio' | 'title' | 'bond' | 'ranking'; bi: number }
+const ledFade = { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: .45 } }
 
 export default function TvPage() {
   const { code } = useParams()
@@ -150,6 +161,72 @@ export default function TvPage() {
   // Actueel cadeaumoment: gekozen, nog niet uitgepakt
   const moment = useMemo(() => g.rights.filter(r => r.status === 'chosen').sort((a, b) => +new Date(a.chosen_at || 0) - +new Date(b.chosen_at || 0))[0], [g.rights])
 
+  // ---------- 3D-studio: waar kijkt de camera naar? ----------
+  const [flat, setFlat] = useState(false)          // geen 3D (uitgezet, te traag of niet ondersteund)
+  const [ready, setReady] = useState(false)
+  const [arrived, setArrived] = useState('')
+  const [introPh, setIntroPh] = useState<IntroPh>({ ph: 'video', bi: 0 })
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === '3') { setReady(false); setFlat(f => !f) } }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k) }, [])
+  const want3d = settings.studio3d && !flat
+  useEffect(() => { if (!want3d) { setReady(false); setArrived('') } }, [want3d])
+  const view3d = want3d && ready
+  const open0 = !it0?.open_at || now >= new Date(it0.open_at).getTime()
+  const sceneFor = useSince(`${st?.screen}|${st?.round}|${it0?.seq}|${it0?.revealed}|${it0?.phase === 'wager'}|${st?.endStep}`, now)
+  const cast = byBondOrder(g.players)
+  const bz = it0?.kind === 'buzzer' ? g.players.filter(p => p.buzz_seq === it0.seq && p.buzz_at).sort((a, b) => +new Date(a.buzz_at!) - +new Date(b.buzz_at!)) : []
+  const bzWinner = Object.entries(it0?.results || {}).find(([, x]) => x.ok)?.[0]
+  const bzHero = it0?.kind === 'buzzer' ? bzWinner || (it0.revealed ? undefined : bz.find(p => !(it0.out || []).includes(p.id))?.id) : undefined
+  const nextIn = it0?.next_at ? new Date(it0.next_at).getTime() - now : 0
+  // cadeaus: eerst kiezen (overzicht op de ledwand), daarna pakken en uitpakken bij de kerstboom
+  const picked = giftMoment(g.rights, st?.gift?.at)
+  const atTree = !!st && (['round_results', 'gifts', 'ranking', 'lobby'].includes(st.screen) && !!moment || st.screen === 'gifts' && !!st.gift && picked.open === 0 && picked.recipients.length > 0)
+  const tenSecs = it0?.ends_at && !it0.revealed && !st?.paused ? new Date(it0.ends_at).getTime() - now : 0
+  const tense = st?.screen === 'item' && open0 && !it0?.fast && it0?.kind !== 'mission' && it0?.phase !== 'wager' && tenSecs > 0 && tenSecs <= 5000
+  const shot: Shot = (() => {
+    if (!st) return { kind: 'wide' }
+    if (st.screen === 'intro') return introPh.ph === 'studio' ? { kind: 'fly' } : introPh.ph === 'bond' ? { kind: 'hero', desk: introPh.bi } : introPh.ph === 'ranking' ? { kind: 'screen' } : { kind: 'wide' }
+    if (st.screen === 'round_intro') return { kind: sceneFor < 3600 ? 'wide' : 'desks' }
+    if (st.screen === 'end') return (st.endStep || 0) >= 2 && leader ? { kind: 'hero', desk: Math.max(0, cast.findIndex(p => p.id === leader.id)) } : { kind: st.endStep === 1 ? 'screen' : 'wide' }
+    if (st.screen === 'item' && it0) {
+      if (it0.kind === 'buzzer' && (open0 || it0.revealed)) return bzHero ? { kind: 'hero', desk: Math.max(0, cast.findIndex(p => p.id === bzHero)) } : { kind: 'desks' }
+      // antwoord gezien? Dan nog even naar de spelers, net als op tv
+      if (it0.revealed && it0.results && it0.kind !== 'mission' && it0.kind !== 'board' && sceneFor > 4300 && (!it0.next_at || nextIn > 200 || nextIn < -500)) return { kind: 'desks' }
+      return { kind: 'screen' }
+    }
+    if (atTree) return { kind: 'tree' }
+    return { kind: st.screen === 'lobby' ? 'wide' : 'screen' }
+  })()
+  const winnerNow = st?.screen === 'end' && (st.endStep || 0) >= 2 && !!leader
+  const heroBond = bzHero ? cast.find(p => p.id === bzHero)?.bond : undefined
+  const ambience: Ambience = winnerNow ? { mode: 'winner', spot: Math.max(0, cast.findIndex(p => p.id === leader!.id)) }
+    : { mode: tense ? 'tense' : st?.round === 8 && ['round_intro', 'item'].includes(st.screen) ? 'finale' : 'normal',
+        accent: st?.screen === 'item' && heroBond && (!it0?.revealed || bzWinner) ? (heroBond === 'gieren' ? '#ffffff' : BONDS[heroBond].color2) : undefined }
+  // het beeld op de ledwand is te lezen zodra de camera ervoor staat (zonder 3D: altijd)
+  const led = !view3d || (shot.kind === 'screen' && arrived === 'screen')
+  const meta = roundMeta(st?.round)
+  const ledContent: LedContent = !st || st.screen === 'lobby' || st.screen === 'intro' && introPh.ph !== 'ranking' || st.screen === 'end' && st.endStep !== 1 ? { type: 'logo' }
+    : st.screen === 'round_intro' ? { type: 'round', small: st.round === 8 ? 'DE LAATSTE RONDE' : `RONDE ${st.round}`, big: meta?.name || '' }
+    : st.screen === 'item' && it0 ? { type: 'panel', small: led ? undefined : meta?.name, big: led ? undefined : it0.num && it0.kind !== 'mission' && it0.kind !== 'board' ? `VRAAG ${it0.num}` : undefined }
+    : { type: 'brick' }
+  useEffect(() => { if (shot.kind !== 'screen') setArrived('') }, [shot.kind])   // onderweg telt niet als 'voor de ledwand'
+  const deskStates: DeskState[] = cast.map(p => {
+    const c = BONDS[p.bond], base = { text: String(p.score) }
+    if (!st) return base
+    if (st.screen === 'lobby') return isOnline(p, now) ? { text: 'KLAAR', color: '#8fffaa', strip: '#ffffff' } : { text: 'SCAN', sub: 'DE CODE', out: true }
+    if (st.screen === 'end' && (st.endStep || 0) >= 2) return { ...base, mood: p.id === leader?.id ? 'win' : null, strip: p.id === leader?.id ? '#ffd98a' : undefined, color: p.id === leader?.id ? '#ffd98a' : undefined }
+    if (st.screen !== 'item' || !it0) return base
+    const res = it0.results?.[p.id], pts = res?.pts || 0, tag = pts > 0 ? `+${pts}` : pts < 0 ? String(pts) : undefined
+    if (it0.kind === 'buzzer') {
+      const pos = bz.findIndex(x => x.id === p.id), out = (it0.out || []).includes(p.id)
+      if (bzWinner === p.id) return { ...base, sub: tag || 'GOED', color: '#5cff8d', strip: '#5cff8d', mood: 'win' }
+      if (out) return { ...base, sub: 'FOUT', color: '#ff6a55', strip: '#ff4b3a', out: !it0.revealed, mood: 'sad' }
+      if (pos >= 0) return { ...base, sub: `${pos + 1}E`, color: p.bond === 'gieren' ? '#ffffff' : c.color2, strip: p.bond === 'gieren' ? '#ffffff' : c.color2, blink: p.id === bzHero && !it0.revealed }
+      return base
+    }
+    if (it0.revealed && it0.results && shot.kind === 'desks') return res?.ok ? { ...base, sub: tag || 'GOED', color: '#5cff8d', strip: '#5cff8d', mood: 'win' } : { ...base, sub: tag || 'FOUT', color: '#ff7a68', strip: '#ff4b3a', mood: 'sad' }
+    return base
+  })
+
   if (!started) return (
     <div className="tv-start">
       <img src={asset('logo-bondgenoten.jpg')} style={{ width: 520 }} />
@@ -162,24 +239,29 @@ export default function TvPage() {
   if (!g.game || !st) return <Stage dark><div className="layer center title-s">{g.error || 'Laden…'}</div></Stage>
 
   const it = st.item
-  const showMoment = moment && st.screen !== 'item' && st.screen !== 'intro'
+  const showMoment = moment && st.screen !== 'item' && st.screen !== 'intro' && (!view3d || atTree)
   return (
-    <Stage dark={st.screen === 'intro'}>
-      {st.screen !== 'intro' && <Snow />}
+    <Stage dark={st.screen === 'intro' || view3d} className={(view3d ? ' in3d' : '') + (led ? ' led' : '') + (st.screen === 'item' || st.screen === 'round_intro' || view3d && atTree ? ' hasbar' : '') + (view3d && atTree ? ' attree' : '')}>
+      {want3d && <StudioView shot={shot} desks={deskStates} led={ledContent} ambience={ambience} covered={(led && view3d) || (st.screen === 'intro' && (introPh.ph === 'video' || introPh.ph === 'title'))} onArrive={setArrived} onReady={() => setReady(true)} onFail={() => { setReady(false); setFlat(true) }} />}
+      {(view3d || st.screen === 'item') && <div className="led-bg" style={{ opacity: led ? 1 : 0 }}>{st.screen === 'item' && (view3d || it?.kind !== 'buzzer') && <div className="led-panel" />}</div>}
+      {st.screen !== 'intro' && led && <Snow />}
       <AnimatePresence mode="wait">
         <motion.div key={st.screen + (st.screen === 'item' ? '-' + it?.seq : st.screen === 'round_intro' ? '-' + st.round : st.screen === 'intro' ? '-' + st.intro : '')} className="layer" {...fade}>
-          {st.screen === 'lobby' && <Lobby code={g.game.code} players={g.players} now={now} />}
-          {st.screen === 'intro' && <Intro nonce={st.intro || 0} players={g.players} presenter={settings.presenter} />}
-          {st.screen === 'ranking' && <RankingBoard players={g.players} />}
-          {st.screen === 'round_intro' && <><RoundIntro round={st.round || 1} />{st.advance_at && <div className="gplate next-up">WE BEGINNEN OVER <b className="goldtext">{Math.max(0, Math.ceil((new Date(st.advance_at).getTime() - now) / 1000))}</b></div>}</>}
-          {st.screen === 'item' && it && <><ItemScreen it={it} players={g.players} now={now} st={st} /><NextUp it={it} now={now} /></>}
-          {st.screen === 'round_results' && <RoundResults st={st} players={g.players} />}
-          {st.screen === 'gifts' && <Gifts g={g} />}
+          {st.screen === 'lobby' && <Lobby view3d={view3d} code={g.game.code} players={g.players} now={now} />}
+          {st.screen === 'intro' && <Intro view3d={view3d} onPhase={setIntroPh} nonce={st.intro || 0} players={g.players} presenter={settings.presenter} />}
+          {st.screen === 'ranking' && led && <RankingBoard players={g.players} />}
+          {st.screen === 'round_intro' && <>{view3d ? <RoundIntro3D round={st.round || 1} desks={shot.kind === 'desks'} /> : <RoundIntro round={st.round || 1} />}{st.advance_at && <div className="gplate next-up">WE BEGINNEN OVER <b className="goldtext">{Math.max(0, Math.ceil((new Date(st.advance_at).getTime() - now) / 1000))}</b></div>}</>}
+          {st.screen === 'item' && it && <><ItemScreen led={led} view3d={view3d} it={it} players={g.players} now={now} st={st} /><NextUp it={it} now={now} /></>}
+          {st.screen === 'round_results' && led && <RoundResults st={st} players={g.players} />}
+          {st.screen === 'gifts' && led && <Gifts g={g} />}
           {st.screen === 'round_results' && st.advance_at && <div className="gplate next-up">{(st.round || 0) >= 8 ? 'EINDSTAND' : 'WE GAAN VERDER'} OVER <b className="goldtext">{Math.max(0, Math.ceil((new Date(st.advance_at).getTime() - now) / 1000))}</b></div>}
-          {st.screen === 'end' && <End players={g.players} step={st.endStep || 0} gifts={giftStats(g.players, g.targets, g.rights)} />}
+          {st.screen === 'end' && <End led={led} spotlight={view3d && winnerNow && sceneFor < 8000} players={g.players} step={st.endStep || 0} gifts={giftStats(g.players, g.targets, g.rights)} />}
         </motion.div>
       </AnimatePresence>
-      <AnimatePresence>{showMoment && <GiftMoment key={moment.id} earner={pById(moment.earner_id)} recipient={pById(moment.recipient_id || undefined)} />}</AnimatePresence>
+      <AnimatePresence>{tense && <motion.div key="tense" className="tense" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .5 }} />}</AnimatePresence>
+      {view3d && atTree && !showMoment && st.screen === 'gifts' && <TreeWait g={g} />}
+      <AnimatePresence>{showMoment && view3d && <TreeMoment key={'t' + moment.id} earner={pById(moment.earner_id)} recipient={pById(moment.recipient_id || undefined)} />}</AnimatePresence>
+      <AnimatePresence>{showMoment && !view3d && <GiftMoment key={moment.id} earner={pById(moment.earner_id)} recipient={pById(moment.recipient_id || undefined)} />}</AnimatePresence>
       <Toasts items={toasts} />
       {st.paused && <div className="paused"><div className="title-xl goldtext">PAUZE</div><div className="title-s">We zijn zo terug</div></div>}
       {settings.test && <div style={{ position: 'absolute', top: 14, right: 18, zIndex: 50, fontSize: 24, background: '#c26a00', padding: '6px 16px', borderRadius: 8 }}>TEST</div>}
@@ -189,8 +271,20 @@ export default function TvPage() {
 }
 
 // =====================================================================
-function Lobby({ code, players, now }: { code: string; players: Player[]; now: number }) {
+function Lobby({ code, players, now, view3d }: { view3d: boolean; code: string; players: Player[]; now: number }) {
   const url = `${location.origin}${location.pathname}#/play/${code}`
+  if (view3d) return (
+    <motion.div className="gplate" initial={{ opacity: 0, y: -40 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: .4 }}
+      style={{ position: 'absolute', right: 60, top: 48, padding: 22, display: 'flex', gap: 30, alignItems: 'center' }}>
+      <div style={{ background: '#fff', padding: 14, borderRadius: 10 }}><QRCodeSVG value={url} size={250} /></div>
+      <div style={{ paddingRight: 24 }}>
+        <div className="title-s">SCAN & SPEEL MEE</div>
+        <div style={{ fontSize: 26, marginTop: 18, color: '#cfc6ab' }}>SPELCODE</div>
+        <div className="goldtext" style={{ fontSize: 84, letterSpacing: '.1em', lineHeight: 1.05 }}>{code}</div>
+        <div style={{ fontSize: 26, marginTop: 10, color: '#cfc6ab' }}>{players.filter(p => isOnline(p, now)).length} VAN DE {players.length} KLAAR</div>
+      </div>
+    </motion.div>
+  )
   return (
     <>
       <img src={asset('logo-bondgenoten.jpg')} style={{ position: 'absolute', left: 70, top: 60, width: 780, borderRadius: 18, boxShadow: '0 20px 60px rgba(0,0,0,.6)' }} />
@@ -228,7 +322,7 @@ function Lobby({ code, players, now }: { code: string; players: Player[]; now: n
 }
 
 // =====================================================================
-function Intro({ nonce, players, presenter }: { nonce: number; players: Player[]; presenter: boolean }) {
+function Intro({ nonce, players, presenter, view3d, onPhase }: { view3d: boolean; onPhase: (p: IntroPh) => void; nonce: number; players: Player[]; presenter: boolean }) {
   type Ph = 'video' | 'studio' | 'title' | 'bond' | 'ranking'
   const [ph, setPh] = useState<Ph>('video')
   const [bi, setBi] = useState(0)
@@ -236,6 +330,7 @@ function Intro({ nonce, players, presenter }: { nonce: number; players: Player[]
   const video = useMemo(() => cached(asset('leader.mp4')), [nonce])
   const order = byBondOrder(players)
   useEffect(() => { setPh('video'); setBi(0) }, [nonce])
+  useEffect(() => { onPhase({ ph, bi }) }, [ph, bi]) // eslint-disable-line
   useEffect(() => {
     if (ph === 'video') {
       const v = vid.current
@@ -262,10 +357,10 @@ function Intro({ nonce, players, presenter }: { nonce: number; players: Player[]
         </motion.div>
       )}
       {ph === 'studio' && (
-        <motion.div key="s" className="layer" {...fade} style={{ overflow: 'hidden', background: '#000' }}>
-          <motion.img src={asset('studio.jpg')} initial={{ scale: 1.25, x: 80 }} animate={{ scale: 1.05, x: -40 }} transition={{ duration: 5.5, ease: 'easeOut' }}
-            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', filter: 'brightness(.75) saturate(1.1)' }} />
-          <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at center, rgba(0,0,0,0) 30%, rgba(0,0,0,.75) 100%), linear-gradient(0deg, rgba(0,0,0,.85), rgba(0,0,0,0) 45%)' }} />
+        <motion.div key="s" className="layer" {...fade} style={{ overflow: 'hidden', background: view3d ? 'transparent' : '#000' }}>
+          {!view3d && <motion.img src={asset('studio.jpg')} initial={{ scale: 1.25, x: 80 }} animate={{ scale: 1.05, x: -40 }} transition={{ duration: 5.5, ease: 'easeOut' }}
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', filter: 'brightness(.75) saturate(1.1)' }} />}
+          <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at center, rgba(0,0,0,0) 45%, rgba(0,0,0,.6) 100%), linear-gradient(0deg, rgba(0,0,0,.85), rgba(0,0,0,0) 45%)' }} />
           <motion.div initial={{ opacity: 0, y: 40 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 1, duration: 1 }}
             style={{ position: 'absolute', left: 0, right: 0, bottom: 110, textAlign: 'center' }}>
             <div className="title-s" style={{ letterSpacing: '.4em', color: '#e9dcb0' }}>WELKOM IN HET HUIS VAN</div>
@@ -283,6 +378,13 @@ function Intro({ nonce, players, presenter }: { nonce: number; players: Player[]
       )}
       {ph === 'bond' && order[bi] && (() => {
         const p = order[bi]; const b = BONDS[p.bond]
+        if (view3d) return (
+          <motion.div key={'b3' + bi} className="layer" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .3 }}>
+            <motion.div className="gplate name-plate" initial={{ x: -260, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: .9, duration: .6, ease: 'easeOut' }}>
+              <img src={b.logo} /><div><div className="title-l">{p.name}</div><div className="title-s" style={{ color: '#cfc6ab', marginTop: 6 }}>{b.bond}</div></div>
+            </motion.div>
+          </motion.div>
+        )
         return (
           <motion.div key={'b' + bi} className="layer" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             style={{ background: `radial-gradient(circle at 35% 50%, ${b.color}66 0%, #000 65%)` }}>
@@ -300,7 +402,7 @@ function Intro({ nonce, players, presenter }: { nonce: number; players: Player[]
         )
       })()}
       {ph === 'ranking' && (
-        <motion.div key="r" className="layer" {...fade} style={{ background: 'var(--brick) center/cover' }}>
+        <motion.div key="r" className="layer" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: view3d ? 1.9 : 0, duration: .5 }} style={{ background: 'var(--brick) center/cover' }}>
           <Snow />
           <RankingBoard players={players} />
         </motion.div>
@@ -310,6 +412,18 @@ function Intro({ nonce, players, presenter }: { nonce: number; players: Player[]
 }
 
 // =====================================================================
+/** Eerst staat de ronde groot op de ledwand, daarna zwenkt de camera naar de desks en volgt de uitleg. */
+function RoundIntro3D({ round, desks }: { round: number; desks: boolean }) {
+  const m = roundMeta(round)
+  if (!desks) return null
+  return (
+    <motion.div className="gplate q-bar explain" initial={{ y: 200, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: .9, duration: .6, ease: 'easeOut' }}>
+      <div className="rname"><small>{round === 8 ? 'DE LAATSTE RONDE' : `RONDE ${round}`}</small><span className="goldtext">{m?.name}</span></div>
+      <div className="lines">{m?.explain.map((e, i) => <motion.div key={i} initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 1.6 + i * 1.6 }}>{e}</motion.div>)}</div>
+    </motion.div>
+  )
+}
+
 function RoundIntro({ round }: { round: number }) {
   const m = roundMeta(round)
   const fin = round === 8
@@ -386,7 +500,7 @@ function ResultsStrip({ it, players }: { it: LiveItem; players: Player[] }) {
   )
 }
 
-function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[]; now: number; st: GameState }) {
+function ItemScreen({ it, players, now, st, led, view3d }: { led: boolean; view3d: boolean; it: LiveItem; players: Player[]; now: number; st: GameState }) {
   const audio = useRef<HTMLAudioElement>(null)
   // zolang de presentator voorleest: nog geen antwoorden, timer of muziek
   const open = !it.open_at || now >= new Date(it.open_at).getTime()
@@ -403,6 +517,8 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
   }, [it.play, it.kind, it.revealed, open, st.paused])
   const onTick = useCallback((s: number) => { if (s <= 5 && s > 0) sfx(s <= 3 ? 'tickHigh' : 'tick') }, [])
   const timer = !open ? <Listening /> : !st.paused && <Countdown endsAt={it.ends_at} duration={it.duration} fast={it.fast} now={now} onTick={onTick} />
+
+  if (view3d && !led && (it.kind === 'board' || it.kind === 'mission' || it.phase === 'wager')) return null
 
   // ---------- geheugenbord ----------
   if (it.kind === 'board') {
@@ -462,6 +578,7 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
   }
 
   // ---------- buzzer: het uitdagingsduel met desks ----------
+  if (it.kind === 'buzzer' && view3d) return <Buzzer3D it={it} players={players} now={now} open={open} led={led} />
   if (it.kind === 'buzzer') {
     const order = players.filter(p => p.buzz_seq === it.seq && p.buzz_at).sort((a, b) => +new Date(a.buzz_at!) - +new Date(b.buzz_at!))
     const out = it.out || []
@@ -515,28 +632,6 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
     )
   }
 
-  // ---------- wie ben ik ----------
-  if (it.kind === 'hints') {
-    const shown = it.revealed ? (it.hints?.length || 0) : (it.hints_shown || 1)
-    return (
-      <>
-        <Head it={it} />
-        <div className="hints">
-          {(it.hints || []).slice(0, shown).map((h, i) => (
-            <motion.div key={i} className="gplate hint" initial={{ x: -80, opacity: 0 }} animate={{ x: 0, opacity: 1 }}>
-              <span className="n">HINT {i + 1}</span><span>{h}</span>
-            </motion.div>
-          ))}
-        </div>
-        {it.revealed
-          ? <motion.div className="correct-banner gplate" style={{ top: 'auto', bottom: 190 }} initial={{ scale: .4 }} animate={{ scale: 1 }}><small>IK BEN…</small><span className="goldtext">{it.correct_text}</span></motion.div>
-          : <div style={{ position: 'absolute', right: 80, top: 60, fontSize: 30, color: '#f1e1a8', textShadow: '0 2px 6px #000' }}>NU NOG {(it.hints?.length || 5) - (it.hints_shown || 1) + 1}× PUNTEN{it.ends_at && (it.hints_shown || 1) < (it.hints?.length || 0) ? ` · HINT OVER ${Math.max(0, Math.ceil((new Date(it.ends_at).getTime() - now) / 1000))}` : ''}</div>}
-        {!it.revealed && <Answered it={it} players={players} />}
-        <ResultsStrip it={it} players={players} />
-      </>
-    )
-  }
-
   // ---------- inzet ----------
   if (it.kind === 'wager' && it.phase === 'wager') {
     return (
@@ -557,73 +652,109 @@ function ItemScreen({ it, players, now, st }: { it: LiveItem; players: Player[];
     )
   }
 
-  // ---------- meerkeuze / open / muziek ----------
+  // ---------- meerkeuze / open / muziek / wie ben ik: opgemaakt als in de show ----------
   const letters = ['A', 'B', 'C', 'D']
   const pickers = (i: number) => it.revealed ? players.filter(p => it.results?.[p.id]?.text === it.options?.[i]) : []
+  const shown = it.revealed ? (it.hints?.length || 0) : (it.hints_shown || 1)
   return (
     <>
-      <Head it={it} />
       {it.kind === 'music' && <audio ref={audio} src={song} preload="auto" />}
-      <div className="q-text gframe" style={it.options ? undefined : { top: 230, minHeight: 300 }}>
-        {it.kind === 'music' && !it.revealed
-          ? <div className="center" style={{ gap: 20 }}>
-              <Equalizer />
-              <div>{it.text}</div>
-              <div style={{ fontSize: 30, color: '#cfc3a0' }}>VUL DE ARTIEST ÉN DE TITEL IN</div>
-            </div>
-          : <div className="center" style={{ gap: 16 }}>
-              {it.image && <img src={it.image.startsWith('http') ? it.image : `${import.meta.env.BASE_URL}${it.image}`} style={{ maxHeight: 200, maxWidth: 700, borderRadius: 10 }} />}
-              <div>{it.text}</div>
-            </div>}
-      </div>
-      {it.wagers_shown && (
-        <div style={{ position: 'absolute', left: 140, right: 140, top: 470, display: 'flex', gap: 20, justifyContent: 'center' }}>
-          {byBondOrder(players).map(p => <div key={p.id} className="pill" style={{ fontSize: 26, padding: '8px 18px', background: 'rgba(0,0,0,.75)', border: '2px solid #6b5b33' }}>
-            <img src={BONDS[p.bond].logo} style={{ width: 36, height: 36 }} /> {p.name.toUpperCase()}: {it.wagers_shown?.[p.id] ?? 0}
-          </div>)}
-        </div>
-      )}
-      {it.options && (open || it.revealed) && (
-        <div className="opts" style={it.wagers_shown ? { top: 560 } : undefined}>
-          {it.options.map((o, i) => (
-            <motion.div key={i} className={'gframe opt' + (it.revealed ? (i === it.correct_index ? ' right' : ' wrong') : '')}
-              initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: .3 + i * .15 }}>
-              <span className="letter">{letters[i]}</span><span>{o}</span>
-              <span className="pickers">{pickers(i).map(p => <img key={p.id} src={BONDS[p.bond].logo} />)}</span>
+      <AnimatePresence>
+        {led && <motion.div key="led" className="layer" {...(view3d ? ledFade : {})}>
+          <Corners it={it} players={players} />
+          <div className="q-top">
+            <div className="q-round"><span className="goldtext">{roundMeta(it.round)?.name}</span> · VRAAG {it.num} / {it.count}</div>
+            {it.category && it.kind !== 'hints' && <div className="q-cat">{it.category}</div>}
+            {it.kind === 'hints' && !it.revealed && <div className="q-cat">NU NOG {(it.hints?.length || 5) - (it.hints_shown || 1) + 1}× PUNTEN</div>}
+            <div className="q-timer">{!it.revealed && timer}</div>
+          </div>
+          {it.image && <img src={it.image.startsWith('http') ? it.image : `${import.meta.env.BASE_URL}${it.image}`} style={{ position: 'absolute', left: 290, top: 440, maxHeight: 380, maxWidth: 600, borderRadius: 10 }} />}
+          {it.kind === 'hints' && <div className="hints">{(it.hints || []).slice(0, shown).map((h, i) => (
+            <motion.div key={i} className="gplate hint" initial={{ x: -80, opacity: 0 }} animate={{ x: 0, opacity: 1 }}><span className="n">HINT {i + 1}</span><span>{h}</span></motion.div>
+          ))}</div>}
+          {it.options && (open || it.revealed) && <div className="opts">
+            {it.options.map((o, i) => (
+              <motion.div key={i} className={'gplate opt' + (it.revealed ? (i === it.correct_index ? ' right' : ' wrong') : '')}
+                initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: .1 + i * .12 }}>
+                <span className="letter">{letters[i]}</span><span>{o}</span>
+                <span className="pickers">{pickers(i).map(p => <img key={p.id} src={BONDS[p.bond].logo} />)}</span>
+              </motion.div>
+            ))}
+          </div>}
+          {it.kind === 'music' && !it.revealed && <div className="q-mid"><Equalizer /><div>VUL DE ARTIEST ÉN DE TITEL IN</div></div>}
+          {it.kind === 'open' && !it.revealed && open && <div className="q-mid"><div>TYP JE ANTWOORD OP JE TELEFOON</div></div>}
+          {!it.options && it.kind !== 'hints' && it.revealed && (
+            <motion.div className="correct-banner gplate" initial={{ scale: .4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring' }}>
+              <small>HET JUISTE ANTWOORD</small><span className="goldtext">{it.correct_text}</span>
             </motion.div>
-          ))}
-        </div>
-      )}
-      {!it.options && it.revealed && (
-        <motion.div className="correct-banner gplate" initial={{ scale: .4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring' }}>
-          <small>HET JUISTE ANTWOORD</small><span className="goldtext">{it.correct_text}</span>
-        </motion.div>
-      )}
-      {!it.revealed && timer}
-      {!it.revealed && open && <Answered it={it} players={players} />}
-      {it.revealed && !it.options && <ResultsStrip it={it} players={players} />}
-      {it.revealed && it.options && <ResultsMini it={it} players={players} />}
+          )}
+          {it.revealed && !it.options && it.kind !== 'hints' && <ResultsStrip it={it} players={players} />}
+        </motion.div>}
+      </AnimatePresence>
+      <QuestionBar text={it.text || (it.kind === 'hints' ? 'WIE BEN IK?' : '')} answer={it.revealed && (it.kind === 'hints' || !led) ? it.correct_text : undefined} label={it.kind === 'hints' ? 'IK BEN…' : undefined} />
     </>
   )
 }
 
-function ResultsMini({ it, players }: { it: LiveItem; players: Player[] }) {
+/** De vraagbalk onderin beeld; toont later het antwoord. */
+function QuestionBar({ text, answer, label }: { text?: string; answer?: string; label?: string }) {
+  const n = (answer || text || '').length
   return (
-    <div style={{ position: 'absolute', left: 140, right: 140, bottom: 40, display: 'flex', gap: 18, justifyContent: 'center' }}>
-      {byBondOrder(players).map((p, i) => {
-        const r = it.results?.[p.id]
-        return (
-          <motion.div key={p.id} className="gplate" initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 1 + i * .2 }}
-            style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '6px 20px', fontSize: 30 }}>
-            <img src={BONDS[p.bond].logo} style={{ width: 52, height: 52, borderRadius: 6 }} />
-            {p.name.toUpperCase()}
-            <span style={{ color: r?.ok ? '#8fffaa' : '#ff8a7a', fontSize: 38 }}>{r?.ok ? '✓' : '✗'}</span>
-            <span style={{ color: (r?.pts || 0) < 0 ? '#ff8a7a' : '#f1e1a8' }}>{r?.pts ? (r.pts > 0 ? '+' : '') + r.pts : 0}</span>
-            {it.gifts?.includes(p.id) && <motion.span initial={{ scale: 0 }} animate={{ scale: [0, 1.6, 1] }} style={{ fontSize: 38 }}>🎁{times(it.gifts, p.id)}</motion.span>}
-          </motion.div>
-        )
-      })}
-    </div>
+    <motion.div className="gplate q-bar" initial={{ y: 120, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ duration: .5, ease: 'easeOut' }} style={{ fontSize: n > 80 ? 50 : n > 55 ? 56 : 64 }}>
+      <AnimatePresence mode="wait">
+        <motion.div key={answer ? 'a' : 'q'} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .25 }}>
+          {answer ? <><small>{label || 'HET JUISTE ANTWOORD'}</small><span className="goldtext">{answer}</span></> : text}
+        </motion.div>
+      </AnimatePresence>
+    </motion.div>
+  )
+}
+
+/** Scores in de hoeken, met de logo's van de bonden. Licht op als iemand heeft geantwoord. */
+const CORNERS = { slangen: 'l t', gieren: 'l b', vossen: 'r t', haaien: 'r b' } as const
+function Corners({ it, players }: { it: LiveItem; players: Player[] }) {
+  return <>{players.map(p => {
+    const x = it.results?.[p.id], done = it.revealed && it.results
+    const on = !it.revealed && it.phase !== 'wager' && p.answered_seq === it.seq && (!p.answered_at || !it.phase_at || new Date(p.answered_at).getTime() >= new Date(it.phase_at).getTime() - 1500)
+    return (
+      <div key={p.id} className={`corner ${CORNERS[p.bond]}${on ? ' on' : ''}${done ? x?.ok ? ' ok' : ' bad' : ''}`}>
+        <div className="gplate lg"><img src={BONDS[p.bond].logo} /></div>
+        <div className="gplate sc">{p.score}</div>
+        {it.wagers_shown && !done && <div className="tag">INZET {it.wagers_shown[p.id] ?? 0}</div>}
+        {on && !it.wagers_shown && <div className="tag">✓ KLAAR</div>}
+        {done && <motion.div className="tag" initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: .7, type: 'spring' }}>{x?.ok ? '✓' : '✗'} {x?.pts ? (x.pts > 0 ? '+' : '') + x.pts : 0}{it.gifts?.includes(p.id) ? ` 🎁${times(it.gifts, p.id)}` : ''}</motion.div>}
+      </div>
+    )
+  })}</>
+}
+
+/** Snelheidsvraag in de 3D-studio: eerst de ledwand, dan de desks, en inzoomen op wie als eerste drukt. */
+function Buzzer3D({ it, players, now, open, led }: { it: LiveItem; players: Player[]; now: number; open: boolean; led: boolean }) {
+  const order = players.filter(p => p.buzz_seq === it.seq && p.buzz_at).sort((a, b) => +new Date(a.buzz_at!) - +new Date(b.buzz_at!))
+  const out = it.out || []
+  const winner = Object.entries(it.results || {}).find(([, r]) => r.ok)?.[0]
+  const hero = players.find(p => p.id === (winner || order.find(p => !out.includes(p.id))?.id))
+  const left = it.answering && it.ends_at ? Math.max(0, Math.ceil((new Date(it.ends_at).getTime() - now) / 1000)) : null
+  return (
+    <>
+      <AnimatePresence>
+        {led && <motion.div key="led" className="layer" {...ledFade}>
+          <Corners it={it} players={players} />
+          <div className="q-top"><div className="q-round"><span className="goldtext">{roundMeta(it.round)?.name}</span> · VRAAG {it.num} / {it.count}</div></div>
+          <div className="q-mid"><Equalizer /><div>HOUD JE VINGER BIJ DE KNOP…</div></div>
+        </motion.div>}
+      </AnimatePresence>
+      {!led && (open || it.revealed) && (
+        <motion.div key={(hero?.id || 'x') + (winner ? 'w' : '') + it.revealed} className="gplate buzz-line" initial={{ y: -80, opacity: 0, x: '-50%' }} animate={{ y: 0, opacity: 1, x: '-50%' }} transition={{ duration: .35 }}>
+          {hero && <img src={BONDS[hero.bond].logo} />}
+          {it.revealed ? (winner && hero ? <>{hero.name.toUpperCase()} HEEFT HET GOED!{it.gifts?.includes(hero.id) ? ` +🎁${times(it.gifts, hero.id)}` : ''}</> : <>NIEMAND HAD HET GOED</>)
+            : hero ? <>{hero.name.toUpperCase()} {it.answering === hero.id ? 'GEEFT ANTWOORD' : 'DRUKTE ALS EERSTE!'}</>
+            : <motion.span animate={{ opacity: [.45, 1, .45] }} transition={{ repeat: Infinity, duration: 1.2 }}>DRUK OP DE KNOP!</motion.span>}
+          {left != null && !it.revealed && <b className={left <= 5 ? 'low' : ''}>{left}</b>}
+        </motion.div>
+      )}
+      <QuestionBar text={it.text} answer={it.revealed ? it.correct_text : undefined} />
+    </>
   )
 }
 
@@ -698,6 +829,33 @@ function Gifts({ g }: { g: ReturnType<typeof useGame> }) {
   )
 }
 
+/** 3D: de camera staat bij de kerstboom; onderin wie voor wie een cadeau pakt. */
+function TreeMoment({ earner, recipient }: { earner?: Player; recipient?: Player }) {
+  if (!earner || !recipient) return null
+  const face = (p: Player) => <div className="tface" style={{ borderColor: BONDS[p.bond].color2 }}><img src={BONDS[p.bond].portrait} /></div>
+  return (
+    <motion.div className="gplate q-bar tree-bar" initial={{ y: 260, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 260, opacity: 0 }} transition={{ delay: .5, duration: .55, ease: 'easeOut' }}>
+      {face(earner)}
+      <div style={{ flex: 1 }}><small>🎁 CADEAUMOMENT</small>{earner.name} pakt een cadeau voor <span className="goldtext">{recipient.name}</span></div>
+      {face(recipient)}
+    </motion.div>
+  )
+}
+/** 3D: wachten tot alles is uitgepakt, met de honden bij de boom. */
+function TreeWait({ g }: { g: ReturnType<typeof useGame> }) {
+  const st = g.game!.state as GameState, m = giftMoment(g.rights, st.gift?.at)
+  const busy = byBondOrder(g.players).filter(p => m.recipients.includes(p.id) && p.answered_seq !== st.item?.seq)
+  const s = giftStats(g.players, g.targets, g.rights)
+  return (
+    <>
+      <motion.div className="gplate dogs-tag" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1.2 }}>🐾 BINKIE, JAX & OZZY BEWAKEN DE CADEAUS</motion.div>
+      <motion.div className="gplate q-bar" initial={{ y: 200, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: .3, duration: .5 }} style={{ fontSize: 56 }}>
+        <div>{busy.length > 0 ? <><small>{s.unwrapped} VAN DE {s.total} UITGEPAKT · KLAAR? MELD HET OP JE TELEFOON</small><span className="goldtext">{busy.map(p => p.name).join(' & ')}</span> {busy.length > 1 ? 'pakken' : 'pakt'} uit…</> : <>Alles uitgepakt! We gaan zo verder…</>}</div>
+      </motion.div>
+    </>
+  )
+}
+
 function GiftMoment({ earner, recipient }: { earner?: Player; recipient?: Player }) {
   if (!earner || !recipient) return null
   const e = BONDS[earner.bond], r = BONDS[recipient.bond]
@@ -720,7 +878,7 @@ function GiftMoment({ earner, recipient }: { earner?: Player; recipient?: Player
 }
 
 // =====================================================================
-function End({ players, step, gifts }: { players: Player[]; step: number; gifts: ReturnType<typeof giftStats> }) {
+function End({ players, step, gifts, led, spotlight }: { spotlight: boolean; led: boolean; players: Player[]; step: number; gifts: ReturnType<typeof giftStats> }) {
   const order = ranked(players)
   const winner = order[0]
   useEffect(() => { if (step >= 2) { sfx('winner') } else if (step === 1) sfx('roundIntro') }, [step])
@@ -734,10 +892,16 @@ function End({ players, step, gifts }: { players: Player[]; step: number; gifts:
           </div>
         </div>
       )}
-      {step === 1 && <RankingBoard players={players} />}
-      {step === 1 && order[1] && order[0].score === order[1].score && <div className="gplate" style={{ position: 'absolute', left: '50%', bottom: 24, transform: 'translateX(-50%)', padding: '12px 40px', fontSize: 32, whiteSpace: 'nowrap', zIndex: 6 }}>GELIJKE STAND! <span className="goldtext">DE MEESTE GOEDE ANTWOORDEN</span> GEVEN DE DOORSLAG</div>}
-      {step >= 2 && winner && (
-        <div className="layer center" style={{ background: `radial-gradient(circle, ${BONDS[winner.bond].color}55, rgba(0,0,0,.85) 70%)` }}>
+      {step === 1 && led && <RankingBoard players={players} />}
+      {step === 1 && led && order[1] && order[0].score === order[1].score && <div className="gplate" style={{ position: 'absolute', left: '50%', bottom: 24, transform: 'translateX(-50%)', padding: '12px 40px', fontSize: 32, whiteSpace: 'nowrap', zIndex: 6 }}>GELIJKE STAND! <span className="goldtext">DE MEESTE GOEDE ANTWOORDEN</span> GEVEN DE DOORSLAG</div>}
+      {step >= 2 && winner && spotlight && (
+        <motion.div className="gplate winner-line" initial={{ y: 160, opacity: 0, x: '-50%' }} animate={{ y: 0, opacity: 1, x: '-50%' }} transition={{ delay: 2.2, duration: .7, ease: 'easeOut' }}>
+          <small>DE WINNAAR VAN DE KERSTEDITIE 2026</small>
+          <div><img src={BONDS[winner.bond].logo} /><span className="goldtext">{winner.name.toUpperCase()}</span> 👑</div>
+        </motion.div>
+      )}
+      {step >= 2 && winner && !spotlight && (
+        <div className="layer center" style={{ background: `radial-gradient(circle, ${BONDS[winner.bond].color}44, rgba(0,0,0,.78) 75%)` }}>
           <Confetti />
           <motion.div initial={{ y: -60, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="title-s" style={{ letterSpacing: '.3em', color: '#f1e1a8' }}>DE WINNAAR VAN DE KERSTEDITIE 2026</motion.div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 60, marginTop: 40 }}>

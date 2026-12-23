@@ -3,13 +3,14 @@ import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 process.chdir(path.dirname(fileURLToPath(import.meta.url))); fs.mkdirSync('shots',{recursive:true})
-const REAL=process.argv.includes('echt'), HAPER=process.argv.includes('haper'), VEEL=process.argv.includes('cadeaus'), tag=REAL?'echt':VEEL?'cadeaus':HAPER?'haper':'test'
+const REAL=process.argv.includes('echt'), HAPER=process.argv.includes('haper'), VEEL=process.argv.includes('cadeaus'), DRIED=process.argv.includes('3d'), tag=DRIED?'3d':REAL?'echt':VEEL?'cadeaus':HAPER?'haper':'test'
 const B=`http://localhost:${process.env.PORT||5055}/`, sleep=ms=>new Promise(r=>setTimeout(r,ms)), errs=[], T0=Date.now(), log=(...a)=>console.log(((Date.now()-T0)/1000).toFixed(0)+'s',...a)
-const br=await chromium.launch({...(process.env.CHROME?{executablePath:process.env.CHROME}:{channel:'chrome'}),args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']})
-const mk=async(n,w,h)=>{const p=await (await br.newContext({viewport:{width:w,height:h}})).newPage();p.on('dialog',d=>d.accept());p.on('pageerror',e=>errs.push(n+': '+e.message));p.on('response',r=>{if(r.status()>=400&&!(HAPER&&r.status()===400)&&!r.url().includes('realtime'))errs.push(n+' '+r.status()+' '+r.url().split('/').pop())});return p}
+const br=await chromium.launch({...(process.env.CHROME?{executablePath:process.env.CHROME}:{channel:'chrome'}),args:['--no-sandbox','--autoplay-policy=no-user-gesture-required',...(DRIED?['--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']:[])]})
+const mk=async(n,w,h)=>{const p=await (await br.newContext({viewport:{width:w,height:h}})).newPage();p.on('dialog',d=>d.accept());p.on('pageerror',e=>errs.push(n+': '+e.message));p.on('response',r=>{if(r.status()===400)r.text().then(t=>console.log('GEWEIGERD',n,t.slice(0,90),r.request().postData()?.slice(0,160))).catch(()=>{});if(r.status()>=400&&!(HAPER&&r.status()===400)&&!r.url().includes('realtime'))errs.push(n+' '+r.status()+' '+r.url().split('/').pop())});return p}
 const h=await mk('host',1440,1000); await h.goto(B); await h.getByText(REAL?'Nieuwe spelsessie starten':'Testsessie').click(); await h.waitForSelector('.host-top .code')
-const code=(await h.textContent('.host-top .code')).trim(); const tv=await mk('tv',1920,1080)
+const code=(await h.textContent('.host-top .code')).trim(); const tv=await mk('tv',...(DRIED?[960,540]:[1920,1080]))
 await tv.addInitScript(()=>{window.__v=[];const P=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){const s=this.src.replace(/^blob:.*#/,'media/');window.__v.push([Date.now(),s.split('/').slice(-2).join('/')]);this.addEventListener('ended',()=>window.__v.push([Date.now(),'KLAAR '+s.split('/').slice(-2).join('/')]));return P.call(this)};if(window.speechSynthesis){const o=speechSynthesis.speak.bind(speechSynthesis);speechSynthesis.speak=u=>{window.__v.push([Date.now(),'BROWSERSTEM']);o(u)}}})
+if(DRIED)await tv.addInitScript(()=>localStorage.bg_3d='altijd')
 await tv.goto(B+'#/tv/'+code); await tv.getByText('Start tv-scherm').click()
 const ph=[]; for(const n of ['JOHN','DIANA','DIEUWERTJE','MITCHELL']){const p=await mk(n,390,844);await p.goto(B+'#/play/'+code);await p.getByRole('button',{name:new RegExp(n)}).click();await p.waitForSelector('.ph-head');ph.push(p)}
 await h.evaluate(async VEEL=>{const x=JSON.parse(localStorage.bg_host);const ps=await (await fetch('/rest/v1/bg_players?game_id=eq.'+x.id)).json();const n=VEEL?{John:18,Diana:16,Dieuwertje:17,Mitchell:13}:{John:5,Diana:4,Dieuwertje:5,Mitchell:4};for(const p of ps)await fetch('/rest/v1/rpc/bg_host_set_gift_total',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({p_game:x.id,p_secret:x.secret,p_player:p.id,p_total:n[p.name]})})},VEEL)
@@ -17,6 +18,7 @@ const q=(t)=>h.evaluate(async t=>{const x=JSON.parse(localStorage.bg_host);retur
 const state=async()=>(await q('bg_games'))[0].state
 let stop=false, silent=new Set(), wrong=new Set()
 const good={'maandag':'dinsdag','2 + 2':'4','melk':'koe','warm':'kout','januari':'februari'}
+if(DRIED){fs.rmSync('film',{recursive:true,force:true});fs.mkdirSync('film');(async()=>{for(let i=0;!stop;i++){try{const s=await state(),t=((Date.now()-T0)/1000).toFixed(1).padStart(6,'0');await tv.screenshot({path:`film/${t}-${s.screen}-${s.round||0}-${s.screen==='item'?s.item.kind+(s.item.num||'')+s.item.phase+(s.item.revealed?'R':''):s.endStep??''}.jpg`,type:'jpeg',quality:70})}catch{}await sleep(500)}})()}
 const opened={}
 const bot=async(p,i)=>{ while(!stop){ try{
   const r=await p.evaluate(({i,good,seqSilent})=>{

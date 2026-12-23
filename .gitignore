@@ -5,6 +5,7 @@ dist
 testtools/dist*
 testtools/punten.cjs
 testtools/shots
+testtools/film
 testtools/pauze-run.mjs
 testtools/lines.json
 testtools/lines.cjs
