@@ -9,6 +9,7 @@ Testen:
   node testtools/test.mjs pauze    pauze, wacht even, buzzer, tweede dashboard (2 min)
   node testtools/test.mjs uitpakken  wacht het spel tot alles is uitgepakt? (3 min)
   node testtools/test.mjs intro    leader en presentator, ook bij opnieuw starten (2 min)
+  node testtools/test.mjs rondes   uitleg van elke ronde helemaal voorgelezen (4 min)
   node testtools/test.mjs punten   klopt de puntentelling bij heel slechte wifi? (2 min)
   node testtools/test.mjs avond    volledige avond met testvragen, zonder kliks (16 min)
   node testtools/test.mjs cadeaus  idem, met 64 cadeaus onder de boom

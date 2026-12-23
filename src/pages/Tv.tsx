@@ -27,6 +27,7 @@ const media = (p: string) => p.startsWith('http') ? p : `${import.meta.env.BASE_
 
 /** Presentator: opgenomen stem als die er is, anders de Nederlandse stem van de browser. */
 let voice: Clip | null = null
+let tvScreen = ''   // wat er nu hoort te staan, ook voor een scherm dat nog aan het vervagen is
 function hush() { voice?.pause(); voice = null; try { speechSynthesis.cancel() } catch { /* niet ondersteund */ } }
 function speak(text: string) {
   hush()
@@ -99,6 +100,7 @@ export default function TvPage() {
 
   // ---------- presentator ----------
   const it0 = st?.item
+  tvScreen = st?.screen || ''
   const line = !st || st.paused ? null
     : st.screen === 'round_intro' ? { id: `r${st.round}-${st.seq}`, text: say.round(st.round || 0) }
     : st.screen === 'end' && (st.endStep || 0) >= 2 && leader ? { id: 'winner', text: say.winner(leader.name) }
@@ -342,7 +344,9 @@ function Intro({ players, presenter, view3d, onPhase }: { view3d: boolean; onPha
   useEffect(() => {   // welkom en namen alvast klaarzetten
     if (presenter) for (const t of [say.welcome, ...order.map(p => say.player(p.name, BOND_ORDER.indexOf(p.bond)))]) if (hasVoice(t)) new Clip(cached(media(`media/stem/${voiceKey(t)}.mp3`)))
   }, [order.length]) // eslint-disable-line
-  useEffect(() => () => hush(), [])   // opnieuw gestart of door naar het spel: presentator stil
+  // opnieuw gestart: alleen de eigen zin stoppen. Dit scherm vervaagt nog even als ronde 1 al wordt voorgelezen.
+  const own = useRef<Clip | null>(null), zeg = (t: string) => { if (tvScreen !== 'intro') return; speak(t); own.current = voice }
+  useEffect(() => () => { if (own.current && own.current === voice) hush() }, [])
   useEffect(() => { onPhase({ ph, bi }) }, [ph, bi]) // eslint-disable-line
   useEffect(() => {
     if (ph === 'video') {
@@ -363,13 +367,13 @@ function Intro({ players, presenter, view3d, onPhase }: { view3d: boolean; onPha
       return () => { clearInterval(t); v?.removeEventListener('playing', on); v?.removeEventListener('pause', off); v?.removeEventListener('waiting', off); snd.pause() }
     }
     if (ph === 'studio') {
-      sfx('whoosh'); if (presenter) speak(say.welcome)
+      sfx('whoosh'); if (presenter) zeg(say.welcome)
       const t = setTimeout(() => setPh('title'), studioSecs(presenter) * 1000); return () => clearTimeout(t)
     }
     if (ph === 'title') { sfx('hit'); const t = setTimeout(() => setPh('bond'), 5500); return () => clearTimeout(t) }
     if (ph === 'bond') {
       sfx('whoosh'); const hit = setTimeout(() => sfx('hit'), 350)
-      const vt = setTimeout(() => { if (presenter && order[bi]) speak(say.player(order[bi].name, BOND_ORDER.indexOf(order[bi].bond))) }, view3d ? 900 : 700)
+      const vt = setTimeout(() => { if (presenter && order[bi]) zeg(say.player(order[bi].name, BOND_ORDER.indexOf(order[bi].bond))) }, view3d ? 900 : 700)
       const t = setTimeout(() => { if (bi < order.length - 1) setBi(bi + 1); else setPh('ranking') }, 3600)
       return () => { clearTimeout(t); clearTimeout(vt); clearTimeout(hit) }
     }
